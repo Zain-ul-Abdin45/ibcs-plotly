@@ -18,9 +18,9 @@ from ..compare import compare_periods
 from ..theme import DEFAULT_THEME, REFERENCES, IBCSTheme
 from .plan import ChartSpec
 from .profile import coerce_types, core_date_bounds, with_time_parts
-from .scenario import actual_rows, comparison_frames
+from .scenario import PERIOD_PART, actual_rows, closing_rows, comparison_frames
 
-ALLOWED_AGGS = ("sum", "mean", "median", "min", "max", "count", "nunique")
+ALLOWED_AGGS = ("sum", "mean", "median", "min", "max", "count", "nunique", "closing")
 ALLOWED_CALCS = ("trend", "ytd", "rolling")
 MAX_TOP_N = 200
 MAX_WINDOW = 36
@@ -81,7 +81,8 @@ def _resolve(df: pd.DataFrame, col: str, current, previous):
     return current, previous
 
 
-def _like_for_like(df: pd.DataFrame, period_col: str, cur, df_py: pd.DataFrame) -> pd.DataFrame:
+def _like_for_like(df: pd.DataFrame, period_col: str, cur, df_py: pd.DataFrame,
+                   levels: bool = False) -> pd.DataFrame:
     """Cut PY to the dates AC covers, so a part-year AC is not compared with a full-year PY."""
     if not period_col.endswith("__ibcs_year") or df_py.empty:
         return df_py
@@ -89,7 +90,10 @@ def _like_for_like(df: pd.DataFrame, period_col: str, cur, df_py: pd.DataFrame) 
     last = df.loc[df[period_col] == cur, tcol].max()
     if pd.isna(last):
         return df_py
-    md = df_py[tcol].dt.month * 100 + df_py[tcol].dt.day
+    month = df_py[tcol].dt.month
+    if levels and df_py[tcol].dt.normalize().nunique() == month.nunique():
+        return df_py[month <= last.month]  # one snapshot a month: on the 30th or the 31st
+    md = month * 100 + df_py[tcol].dt.day
     return df_py[md <= last.month * 100 + last.day]
 
 
@@ -106,7 +110,8 @@ def _chronological(index: pd.Index) -> pd.Index:
 
 
 def _grouped(df, by, measure: str, how: str) -> pd.Series:
-    """Aggregate `measure` by `by`; measure "*" counts rows."""
+    """Aggregate `measure` by `by`; measure "*" counts rows. "closing" expects closing_rows."""
+    how = "sum" if how == "closing" else how
     g = df.groupby(by)
     return g.size() if measure == "*" else g[measure].agg(how)
 
@@ -140,6 +145,8 @@ def _bucket_labels(index: pd.Index, grain: str) -> list[str]:
 
 def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
     m, how, tcol, calc = p["measure"], p.get("agg", "sum"), p["time_col"], p["calc"]
+    if calc == "ytd" and how == "closing":
+        raise ValueError("a closing level does not add up over the year: use calc 'trend'")
     lo, hi = core_date_bounds(df[tcol].dropna())
     core = df[(df[tcol] >= lo) & (df[tcol] <= hi)]
     grain = p.get("grain") or (
@@ -162,6 +169,7 @@ def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
         return line_comparison(labels, series.values, ac_name="AC", theme=theme)
 
     d = df.assign(_ym=df[tcol].dt.to_period("M"), _y=df[tcol].dt.year, _m=df[tcol].dt.month)
+    d = closing_rows(d, p, "_ym")
     monthly = _grouped(d, "_ym", m, how)
     if calc == "rolling":
         window = p.get("window", 3)
@@ -195,7 +203,7 @@ def _periods(df: pd.DataFrame, p: dict):
     cur, prev = _resolve(df, p["period_col"], p.get("current"), p.get("previous"))
     df_ac, df_py, prev = compare_periods(df, p["period_col"], cur, prev)
     if p.get("like_for_like", True):
-        df_py = _like_for_like(df, p["period_col"], cur, df_py)
+        df_py = _like_for_like(df, p["period_col"], cur, df_py, p.get("agg") == "closing")
     return df_ac, df_py, prev
 
 
@@ -205,6 +213,11 @@ def _without(df: pd.DataFrame, p: dict) -> pd.DataFrame:
         if drop and col in df.columns:
             df = df[~df[col].astype(str).isin(drop)]
     return df
+
+
+def time_part(category: str) -> str | None:
+    """The category if it is a month or similar: levels then close once in each of them."""
+    return category if "__ibcs_" in category or PERIOD_PART.match(category) else None
 
 
 def comparison(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, pd.DataFrame, str]:
@@ -243,6 +256,7 @@ def render_spec(
 
     if spec.kind == "small_multiples":
         d, grain = _bucketed(df, p["time_col"], p.get("grain"))
+        d = closing_rows(d, p, "_t")
         panels = {}
         for k, g in d.groupby(p["panel"]):
             s = _grouped(g, "_t", measure, how)
@@ -261,6 +275,7 @@ def render_spec(
 
     cat, hib = p["category"], p.get("higher_is_better", True)
     df_ac, df_py, _ = _periods(df, p)
+    df_ac, df_py = (closing_rows(x, p, time_part(cat)) for x in (df_ac, df_py))
 
     ac = _agg(df_ac, cat, measure, how)
     py = _agg(df_py, cat, measure, how) if len(df_py) else pd.Series(dtype=float)

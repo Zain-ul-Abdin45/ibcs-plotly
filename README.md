@@ -189,6 +189,20 @@ says when it averages. The names are English; to decide yourself, set `agg` in t
 plan.charts[0].params["agg"] = "mean"   # or "sum"
 ```
 
+### Headcount, stock and balances
+
+100 people for 12 months are 100 people, not 1,200. Columns named like a level (`headcount`, `stock_level`,
+`account_balance`, `active_users`, `population`) are added up across teams but not over time: each month or year
+shows its last date (`agg="closing"`). They get no year-to-date or full-year total. Names that describe a flow,
+such as `new_employees` or `stock_sold`, are summed as usual.
+
+If groups report on different dates there is no common closing date, so charts average and the plan warns. Set it
+yourself for other names, such as a column called `count`:
+
+```python
+plan.charts[0].params.update(agg="closing", time_col="date")
+```
+
 ### Budget and forecast
 
 The planner compares actuals (AC) with a plan or budget (PL) and a forecast (FC), from either layout:
@@ -303,7 +317,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 329 | roles, averaged or summed, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 385 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |

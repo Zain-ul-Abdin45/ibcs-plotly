@@ -13,7 +13,7 @@ import re
 
 import pandas as pd
 
-from .profile import DatasetProfile, unique_labels
+from .profile import DatasetProfile, core_date_bounds, unique_labels
 
 SCENARIOS = ("AC", "PL", "FC", "PY")
 MAX_LABELS = 20
@@ -148,6 +148,54 @@ def reference_rows(df: pd.DataFrame, p: dict) -> pd.DataFrame:
         month = ref[t].dt.to_period("M")
         ref = ref[ref[m].fillna(0).ne(0).groupby(month).transform("any").astype(bool)]
     return ref
+
+
+def closing_rows(df: pd.DataFrame, p: dict, by: pd.Series | str | None = None) -> pd.DataFrame:
+    """For agg "closing": only the last snapshot, or the last one in each group of `by`.
+
+    Summing the result gives a closing level. Other aggregations get `df` back unchanged.
+    """
+    if p.get("agg") != "closing" or df.empty:
+        return df
+    pc = p.get("period_col") or ""
+    t = p.get("time_col") or pc.removesuffix("__ibcs_year")
+    if t not in df.columns or not pd.api.types.is_datetime64_any_dtype(df[t]):
+        raise ValueError("agg 'closing' needs a date column: set time_col")
+    m = p["measure"]
+    # by position: joined files repeat their row labels
+    x = pd.DataFrame({"month": (df[t].dt.year * 12 + df[t].dt.month).to_numpy(), "group": 0})
+    if by is not None:
+        x["group"] = (df[by] if isinstance(by, str) else by).to_numpy()
+    usable = df[t].notna() & (df[m].notna() if m in df.columns else True)
+    x = x[usable.to_numpy()]
+    if by is None:
+        lo, hi = core_date_bounds(df.loc[usable.to_numpy(), t])
+        if m in df.columns and (df[m] != 0).any():  # months ahead are often filled with 0
+            hi = min(hi, df.loc[(usable & (df[m] != 0)).to_numpy(), t].max())
+        x = x[df[t].between(lo, hi).to_numpy()[x.index]]
+    x = x[x["month"] == x.groupby("group")["month"].transform("max")]
+    x["day"] = df[t].dt.normalize().to_numpy()[x.index]
+    # a last day with few of the usual rows is not a full snapshot
+    x["rows"] = x.groupby(["group", "day"])["day"].transform("size")
+    x = x[x["rows"] >= 0.5 * x.groupby("group")["rows"].transform("max")]
+    return df.iloc[x.index[x["day"] == x.groupby("group")["day"].transform("max")]]
+
+
+def regular_snapshots(df: pd.DataFrame, p: dict, cols: list[str]) -> bool:
+    """False if the last day of a month usually misses groups seen earlier that month.
+
+    Then rows are movements or staggered readings, and one day is not the whole picture.
+    """
+    t = p["time_col"]
+    df = df[df[t].notna()]
+    month = df[t].dt.to_period("M")
+    last = closing_rows(df, {**p, "agg": "closing"}, month)
+    for c in cols:
+        seen = df.groupby(month)[c].nunique()
+        at_end = last.groupby(last[t].dt.to_period("M"))[c].nunique().reindex(seen.index).fillna(0)
+        if len(seen) and (at_end[seen > 0] / seen[seen > 0]).mean() < 0.8:
+            return False
+    return True
 
 
 def period_keys(profile: DatasetProfile, time_col: str | None) -> list[str]:

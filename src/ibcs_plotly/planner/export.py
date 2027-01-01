@@ -26,7 +26,8 @@ CHART_SPEC_SCHEMA = {
     "kind": ["grouped_column", "horizontal_bar", "variance_waterfall",
              "small_multiples", "time_series", "forecast", "outlook"],
     "params": "dict; keys depend on kind (measure, category, period_col, current, previous, "
-              "agg, time_col, panel, calc, window, top_n, higher_is_better: false for costs, "
+              "agg: sum|mean|closing (last date of each period, for levels such as headcount)|..., "
+              "time_col, panel, calc, window, top_n, higher_is_better: false for costs, "
               "scenario_col, scenario, reference: PL|FC|PY, reference_measure, "
               "reference_scenario, match_on, horizon, forecast_measure)",
     "title": "str", "rationale": "str", "status": ["ready", "needs_work"], "issues": "list[str]",

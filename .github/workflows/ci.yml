@@ -80,6 +80,10 @@ jobs:
           assert found["outlook"]["reference"] == "PL" and found["outlook"]["chance"] > 0.9, found
           assert found["rate"]["low"] < 1 / 3 < found["rate"]["high"], found
           assert "outlook" in {c.kind for c in build_plan(led, "STATS").charts}
+          staff = led.assign(headcount=rng.integers(50, 90, len(led)))[["date", "team", "headcount"]]
+          bar = next(c for c in build_plan(staff, "STATS").charts if c.kind == "horizontal_bar")
+          ac = next(t for t in render_spec(staff, bar).data if t.name == "AC")
+          assert sum(ac.x) == staff[staff.date == staff.date.max()].headcount.sum(), bar
           print("smoke ok:", sorted(kinds))
           PY
       - name: HTTP smoke test (two servers share work, and refuse unknown callers)
