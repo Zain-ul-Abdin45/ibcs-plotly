@@ -62,7 +62,7 @@ streamlit run examples/streamlit_demo.py
 ## Plan charts with AI (MCP)
 
 `ibcs_plotly.planner` profiles a dataset, works out what can be calculated
-(variance AC-PY, variance %, share, rank, trend, rolling, YTD), and emits a
+(variance against last year, budget or forecast, share, rank, trend, rolling, YTD), and emits a
 plan of IBCS chart specs that a developer - or an agent - can build from.
 An MCP server exposes this to any MCP-capable assistant.
 
@@ -317,7 +317,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 385 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 389 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
