@@ -1,4 +1,4 @@
-"""IBCS compliance checker for Plotly figures.
+"""IBCS rule checker for Plotly figures.
 
 `check_figure(fig)` inspects a figure - ours or anyone else's - and returns
 findings for the rules that can be verified mechanically from the figure

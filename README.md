@@ -1,6 +1,13 @@
-# ibcs-plotly
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/ibcs-plotly-header-dark.svg">
+  <img src="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/ibcs-plotly-header-light.svg" alt="ibcs-plotly" width="480">
+</picture>
+</h1>
 
-Interactive [IBCS](https://www.ibcs.com/)-compliant business charts on Plotly, with optional Streamlit components.
+Interactive [IBCS](https://www.ibcs.com/)-style business charts on Plotly, with optional Streamlit components.
+
+*Not officially affiliated with or certified by the IBCS Association or Plotly.*
 
 IBCS (International Business Communication Standards) fixes a small set of
 rules for business reports: current-period and comparison-period values get
@@ -274,7 +281,7 @@ The functions in `ibcs_plotly.stats` (`trend`, `anomalies`, `drivers`, `consiste
 multi-month totals, so treat the range and the chance as slightly optimistic. Series that drift for long stretches still
 trigger false trends more often than the confidence level suggests.
 
-### LLM-ready export and compliance check
+### LLM-ready export and IBCS rule check
 
 ```python
 from ibcs_plotly.planner import llm_context, estimate_tokens, to_json
@@ -361,7 +368,7 @@ Chen, D. (2012), "Online Retail II", UCI Machine Learning Repository (CC BY 4.0)
 - `ibcs_plotly.streamlit_ext` — `kpi_card`, `legend_html`, `inject_theme_css`
 
 - `ibcs_plotly.planner` — dataset profiling, exposure tiers, chart plans, spec renderer, LLM export
-- `ibcs_plotly.check_figure` — IBCS compliance checker for any Plotly figure
+- `ibcs_plotly.check_figure` — checks any Plotly figure against a set of IBCS rules
 - `ibcs_plotly.mcp_server` — MCP server (`ibcs-plotly-mcp`) for AI-assisted chart planning
 - `ibcs_plotly.http_server` — the same tools over HTTP for a team (`ibcs-plotly-http`)
 

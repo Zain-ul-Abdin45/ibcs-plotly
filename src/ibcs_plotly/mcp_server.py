@@ -390,7 +390,7 @@ def build_server(session: Session, max_concurrency: int | None = None, **server_
     @mcp.tool()
     @tool
     def check_chart(name: str, spec: dict) -> list[dict]:
-        """Render a ChartSpec locally and return IBCS compliance findings (no data leaves)."""
+        """Render a ChartSpec locally and return IBCS rule findings (no data leaves)."""
         return session.check(name, spec)
 
     @mcp.tool()
