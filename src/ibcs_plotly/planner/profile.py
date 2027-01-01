@@ -31,9 +31,25 @@ _PII_VALUE = re.compile(
 , re.I)
 MAX_SCAN_CHARS = 256
 _TIME_NAME = re.compile(r"(date|time|timestamp|^ts$|created|updated|_at$|_on$)", re.I)
-_RATIO_NAME = re.compile(
-    r"(pct|percent|rate|ratio|margin|share|average|^avg|_avg|mean|per_|_per_|index|score|"
-    r"price|temperature|conversion|churn|utili[sz]ation)", re.I)
+# Names whose values must be averaged. Whole words: "rate" is not in "corporate_sales".
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[^\W\d_]+|%")
+_RATIO_WORDS = frozenset(
+    "% pct percent percentage percentages perc rate rates ratio ratios share average averages avg "
+    "mean median per index".split())
+# also averaged, unless the name says it is a total or a count ("total_price", "score_count")
+_LEVEL_WORDS = frozenset(
+    "price prices margin margins score scores rating conversion churn utilization utilisation "
+    "temperature temperatures temp temps tmax tmin tavg humidity dewpoint pressure speed windspeed "
+    "velocity age bmi expectancy max".split())
+_TOTAL_WORDS = frozenset("total totals sum count counts number num qty quantity".split())
+_JOINED_RATIO = re.compile(  # written as one word: "unitprice", "taxrate", "maxtemp"
+    r".(price|pct|percent|percentage|ratio|margin|score|temperature|temp|speed)$"
+    r"|^(interest|exchange|tax|growth|churn|conversion|discount|error|win|click|bounce|birth|death|"
+    r"unemployment|hourly|heart|occupancy|response|return|default)rate$")
+# "temp" can be temporary staff, and "wind" a power source
+_TEMP_STAFF = frozenset("staff staffing worker workers employee employees labor labour agency cost "
+                        "costs hours wages spend headcount".split())
+_WIND_READING = frozenset("wind avg gust mph kmh kph ms knots kn".split())
 _GEO_NAME = re.compile(
     r"(^|_)(lat|latitude|lon|lng|long|longitude|geo|location)($|_)|coordinate", re.I)
 _CODE_NAME = re.compile(
@@ -265,8 +281,21 @@ def _pii_by_value(s: pd.Series) -> bool:
     return bool(len(sample)) and sample.map(lambda v: bool(_PII_VALUE.search(v))).mean() >= 0.2
 
 
+def _averaged_by_name(name: str) -> bool:
+    words = {w.lower() for w in _WORDS.findall(name)}
+    if words & _RATIO_WORDS:
+        return True
+    if words & _TOTAL_WORDS:
+        return False
+    if words & {"temp", "temps"} and words & _TEMP_STAFF:
+        return False
+    return bool(words & _LEVEL_WORDS or any(_JOINED_RATIO.search(w) for w in words)
+                or ("wind" in words and words <= _WIND_READING)
+                or {"life", "expect"} <= words)
+
+
 def _ratio_reason(s: pd.Series, name: str, percent_cols: set[str]) -> str | None:
-    if _RATIO_NAME.search(name):
+    if _averaged_by_name(name):
         return "name"
     if name in percent_cols:
         return "percent-text"
@@ -310,7 +339,7 @@ def profile_dataframe(
             if role == "measure":
                 cp.ratio = _ratio_reason(s, str(name), percent_cols)
                 if cp.ratio:
-                    cp.notes.append("looks like a ratio/rate: averaged, not summed")
+                    cp.notes.append("looks like a ratio, price or reading: averaged, not summed")
         elif role == "time" and s.notna().any():
             cp.min, cp.max = str(s.min().date()), str(s.max().date())
         if cp.null_pct > 20:
