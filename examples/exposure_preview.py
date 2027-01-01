@@ -2,9 +2,10 @@
 
 Run with: streamlit run examples/exposure_preview.py
 
-Pick a tier, mark extra sensitive columns, and read the JSON an assistant would get, the plan it
-would work from, and the charts that plan produces. Nothing leaves your machine: this page only
-calls ibcs-plotly locally. The settings tab shows the matching MCP server environment variables.
+Upload a file or connect to a database, pick a tier, mark extra sensitive columns, and read the
+JSON an assistant would get, the plan it would work from, and the charts that plan produces.
+Nothing leaves your machine: this page only calls ibcs-plotly locally. The settings
+tab shows the matching MCP server environment variables.
 """
 
 import io
@@ -13,7 +14,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ibcs_plotly import check_figure
+from ibcs_plotly import check_figure, database
 from ibcs_plotly.planner import (
     Tier,
     build_plan,
@@ -70,20 +71,126 @@ def preview(df: pd.DataFrame, tier: str, goal: str, pii: tuple, min_group: int, 
     return profile.to_dict(), ctx, plan
 
 
+NEW = "New connection"
+TYPES = {"Connection string": None, "PostgreSQL": "postgres", "SQLite file": "sqlite",
+         "SQL Server, MySQL, Oracle, Impala (ODBC)": "odbc"}
+
+
+def new_connection(box) -> database.Connection | None:
+    """The form for a connection; None while it is incomplete."""
+    label = box.selectbox("Type", list(TYPES))
+    name = box.text_input("Name (to save it)", placeholder="sales-db")
+    if label == "Connection string":
+        text = box.text_input("Connection string", type="password",
+                              placeholder="postgresql://user:password@host:5432/dbname",
+                              help="Also: sqlite:///path/file.db, host=... dbname=..., or "
+                                   "DRIVER={...};SERVER=...;DATABASE=...;UID=...;PWD=...;")
+        return database.from_string(text, name) if text.strip() else None
+    kind = TYPES[label]
+    if kind == "sqlite":
+        path = box.text_input("Database file", placeholder="/path/to/sales.db")
+        return database.Connection(name, kind, file_path=path) if path else None
+    driver = ""
+    if kind == "odbc":
+        preset = box.selectbox("Database", list(database.ODBC_DRIVERS))
+        driver = box.text_input("ODBC driver name", database.ODBC_DRIVERS[preset])
+    server = box.text_input("Server", "localhost" if kind == "postgres" else "")
+    port = box.text_input("Port", "5432" if kind == "postgres" else "",
+                          placeholder="leave empty for the default")
+    db = box.text_input("Database name")
+    user = box.text_input("Username", help="SQL Server: leave empty to use your Windows sign-in")
+    password = box.text_input("Password", type="password")
+    ssl = box.checkbox("Use SSL / encrypt", value=server not in ("", "localhost", "127.0.0.1"))
+    if not (server and db):
+        return None
+    return database.Connection(name, kind, driver=driver, server=server, port=port, database=db,
+                               username=user, password=password, use_ssl=ssl)
+
+
+def database_source(box) -> tuple[pd.DataFrame | None, str]:
+    """Connect, pick a table or write a query, load it. Returns (data, where it came from)."""
+    state, store = st.session_state, database.ConnectionStore()
+    saved = store.load()
+    choice = box.selectbox("Connection", [*saved, NEW], key="connection")
+    if choice == NEW:
+        conn = new_connection(box)
+    else:
+        conn = saved[choice]
+        if conn.kind != "sqlite":
+            conn.password = box.text_input("Password", type="password", key=f"pw_{choice}",
+                                           help="Not stored: enter it once per session.")
+    left, right = box.columns(2)
+    if left.button("Connect", type="primary", use_container_width=True):
+        state.pop("db", None)
+        if conn is None:
+            raise database.DatabaseError("fill in the connection first")
+        with st.spinner("Connecting..."):
+            state.db = (conn, database.list_tables(conn))
+    if choice == NEW:
+        if right.button("Save", use_container_width=True,
+                        help="Saves everything except the password."):
+            if conn is None:
+                raise database.DatabaseError("fill in the connection first")
+            store.save(conn)
+            box.success(f"Saved '{conn.name}' without its password.")
+    elif right.button("Delete", use_container_width=True):
+        store.delete(choice)
+        st.rerun()
+
+    if "db" in state:
+        conn, tables = state.db
+        box.caption(f"Connected, read-only: {len(tables)} tables and views.")
+        modes = ["Table"] + ([] if conn.kind == "odbc" else ["SQL query"])
+        mode = box.radio("Read", modes, horizontal=True)
+        table = query = None
+        if mode == "Table":
+            table = box.selectbox("Table", tables, format_func=lambda t: ".".join(filter(None, t)))
+        else:
+            query = box.text_area("One SELECT", placeholder="SELECT month, SUM(revenue) ...")
+        limit = box.number_input("Row limit", 1_000, 5_000_000, database.MAX_ROWS, 100_000)
+        if box.button("Load data", use_container_width=True):
+            with st.spinner("Reading..."):
+                df, complete = database.read(conn, table, query=query or None, max_rows=int(limit))
+            source = ".".join(filter(None, table)) if table else "your query"
+            state.loaded = (df, source, complete)
+    if "loaded" not in state:
+        return None, ""
+    df, source, complete = state.loaded
+    if not complete:
+        st.warning(f"Only the first {len(df):,} rows of {source} were read, so **totals are too "
+                   "low**. Raise the row limit, or add up the data in a query.")
+    return df, source
+
+
 st.set_page_config(page_title="ibcs-plotly exposure preview", layout="wide")
 inject_theme_css()
 st.title("What would the AI see?")
 st.caption("Nothing leaves your machine. Built with ibcs-plotly: "
            "https://github.com/Zain-ul-Abdin45/ibcs-plotly")
 
-upload = st.sidebar.file_uploader(
-    f"Dataset (CSV, Parquet or JSON, up to {MAX_UPLOAD_MB} MB)", type=["csv", "parquet", "json"])
-if upload is not None and upload.size > MAX_UPLOAD_MB * 1024 * 1024:
-    st.sidebar.error(f"File is over {MAX_UPLOAD_MB} MB.")
-    upload = None
-df = read_upload(upload.name, upload.getvalue()) if upload is not None else sample_data()
-if upload is None:
-    st.sidebar.caption("Showing built-in sample data. Upload a file to use your own.")
+origin = st.sidebar.radio("Data from", ["File", "Database"], horizontal=True)
+df = None
+if origin == "File":
+    upload = st.sidebar.file_uploader(f"CSV, Parquet or JSON, up to {MAX_UPLOAD_MB} MB",
+                                      type=["csv", "parquet", "json"])
+    if upload is not None and upload.size > MAX_UPLOAD_MB * 1024 * 1024:
+        st.sidebar.error(f"File is over {MAX_UPLOAD_MB} MB.")
+    elif upload is not None:
+        df = read_upload(upload.name, upload.getvalue())
+else:
+    try:
+        df, source = database_source(st.sidebar)
+    except database.DatabaseError as e:
+        st.sidebar.error(str(e))
+    else:
+        if df is not None:
+            st.sidebar.success(f"Showing {source}: {len(df):,} rows")
+if df is not None and df.empty:
+    st.sidebar.warning("No rows in this source.")
+    df = None
+if df is None:
+    st.info("Showing built-in sample data. Choose a file or a database in the sidebar.")
+    df = sample_data()
 
 tier = st.sidebar.selectbox("Exposure tier", [t.name for t in Tier], index=0)
 st.sidebar.caption(TIER_HELP[tier])
@@ -129,17 +236,22 @@ with tab_charts:
     ready = [c for c in plan.charts if c.status == "ready"]
     if not ready:
         st.info("No chart is ready at this tier. See the Plan tab for why.")
-    for spec in ready:
-        try:
-            fig = render_spec(df, spec)
-        except Exception as e:  # noqa: BLE001 - show the problem instead of crashing the page
-            st.error(f"{spec.title}: {type(e).__name__}")
-            continue
-        st.subheader(spec.title)
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-        findings = check_figure(fig)
-        st.caption("IBCS check: " + ("no issues" if not findings else
-                                     "; ".join(f"{f.severity}: {f.rule}" for f in findings)))
+    else:
+        everything = st.toggle(f"Open all {len(ready)} charts", value=False)
+    for i, spec in enumerate(ready):
+        # the invisible character makes it a new element, so "Open all" also opens closed ones
+        with st.expander(spec.title + "\u200b" * everything, expanded=everything or i == 0):
+            try:
+                fig = render_spec(df, spec)
+            except Exception as e:  # noqa: BLE001 - show the problem, do not crash the page
+                st.error(f"{type(e).__name__}: this chart could not be drawn")
+                continue
+            st.caption(spec.rationale)
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
+                            key=f"chart_{i}_{everything}")
+            findings = check_figure(fig)
+            st.caption("IBCS check: " + ("no issues" if not findings else
+                                         "; ".join(f"{f.severity}: {f.rule}" for f in findings)))
 
 with tab_ops:
     st.caption("Set these when you start the MCP server to apply what you see here.")

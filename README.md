@@ -164,7 +164,7 @@ Measured with 12 clients planning charts on a 1-million-row file: 17 calls/s wit
 ### Exposure preview
 
 `streamlit run examples/exposure_preview.py` shows exactly what an assistant would receive from your data
-at each tier, before you connect anything. Upload a file (or use the built-in sample), pick a tier, mark extra
+at each tier, before you connect anything. Upload a file, connect to a database, or use the built-in sample. Pick a tier, mark extra
 sensitive columns, and read the JSON, the plan and the charts. The last tab prints the matching MCP server
 settings. Nothing leaves your machine.
 
@@ -173,6 +173,32 @@ settings. Nothing leaves your machine.
 At the SAMPLE tier the email column is masked in every row:
 
 <img src="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/exposure_preview_masked_rows.png" alt="Masked rows at the SAMPLE tier" width="800">
+
+### Read from a database
+
+```bash
+pip install "ibcs-plotly[postgres]"   # or [odbc] for SQL Server, MySQL, Oracle, Impala; SQLite needs nothing
+```
+
+```python
+from ibcs_plotly import database as db
+
+conn = db.from_string("postgresql://user:password@host:5432/sales")
+db.list_tables(conn)                                # [("public", "orders"), ...]
+df, complete = db.read(conn, ("public", "orders"))  # complete is False if the row limit cut it off
+df, _ = db.read(conn, query="SELECT month, region, SUM(revenue) AS revenue FROM orders GROUP BY 1, 2")
+```
+
+- Connection strings can be `postgresql://...`, `host=... dbname=...`, `sqlite:///file.db`, or ODBC
+  (`DRIVER={...};SERVER=...;`). `db.Connection` takes the separate fields instead.
+- SQLite and PostgreSQL are opened read-only. Over ODBC the driver may ignore that request, so use a read-only
+  account; only tables and views can be read there, not free queries.
+- `db.ConnectionStore` saves connections for reuse, without the password.
+- PostgreSQL and SQLite were tested against real databases. The ODBC connection strings follow the vendors'
+  documentation and have not been tried against live servers yet.
+
+The exposure preview has the same as a form. Run it on your own machine: whoever opens the page can connect to
+any database that machine can reach.
 
 ### Costs, churn and other measures where less is better
 
@@ -324,7 +350,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 389 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 414 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
