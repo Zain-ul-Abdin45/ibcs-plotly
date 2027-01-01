@@ -20,7 +20,8 @@ MAX_LABELS = 20
 # Most specific first: with both "Budget" and "Target" rows, PL means the budget.
 _LABELS = {
     "AC": ("actual", "actuals", "act", "ac"),
-    "PL": ("budget", "bud", "bu", "plan", "planned", "pl", "target"),
+    "PL": ("budget", "adopted budget", "approved budget", "original budget", "bud", "bu",
+           "plan", "planned", "pl", "target"),
     "FC": ("forecast", "forecasted", "fcst", "fc", "outlook"),
     "PY": ("previous year", "prior year", "last year", "py"),
 }
@@ -30,8 +31,14 @@ _COLUMN_WORDS = {
     "FC": ("forecast", "forecasted", "fcst"),
     "PY": ("py",),
 }
-_PERIOD_PART = re.compile(
+_FILLER = {"mid", "year", "adopted", "approved"}  # "mid_year_forecast" is the forecast
+PERIOD_PART = re.compile(
     r"^(fiscal|calendar)?[_ ]?(month|quarter|qtr|week|period)[_ ]?(name|no|num|number)?$", re.I)
+
+
+VERSION_NAME = re.compile(
+    r"(^|[\W_])(version|revision|vintage)($|[\W_])|(plan|budget|forecast)[\W_]?(year|date|month)",
+    re.I)
 
 
 def _words(text: str) -> list[str]:
@@ -46,7 +53,7 @@ def split_name(name: str) -> tuple[str | None, tuple[str, ...]]:
             if w in known:
                 rest = list(words)
                 rest.remove(w)
-                return symbol, tuple(rest)
+                return symbol, tuple(r for r in rest if r not in _FILLER)
     return None, tuple(words)
 
 
@@ -106,11 +113,48 @@ def find_scenario_measures(profile: DatasetProfile, measure: str) -> tuple[str, 
     return measure, refs
 
 
+def version_column(profile: DatasetProfile, df: pd.DataFrame, p: dict) -> str | None:
+    """A column holding several versions of the plan for the same month, if there is one.
+
+    Adding up "the 2026 budget as of 2025" and "as of 2026" would double it.
+    """
+    t = p.get("time_col")
+    for c in profile.columns:
+        if c.pii or c.name in (t, p.get("scenario_col"), p["measure"]) \
+                or not VERSION_NAME.search(c.name):
+            continue
+        ref = reference_rows(df, p)
+        ref = ref[ref[c.name].notna()]
+        key = ref[t].dt.to_period("M") if t else pd.Series(0, index=ref.index)
+        if len(ref) and ref.groupby(key)[c.name].nunique().max() > 1:
+            return c.name
+    return None
+
+
+def reference_rows(df: pd.DataFrame, p: dict) -> pd.DataFrame:
+    """Plan, forecast or PY rows for every period; their values end up in the measure column."""
+    m, col = p["measure"], p.get("scenario_col")
+    if col:
+        want = p.get("reference_scenario", p["reference"])
+        ref = df[df[col].astype(str).isin(labels_for(df[col], want))]
+    elif p.get("reference_measure"):
+        ref = df[df[p["reference_measure"]].notna()]
+        ref = ref.assign(**{m: ref[p["reference_measure"]]})
+    else:
+        raise ValueError("a spec with 'reference' needs 'scenario_col' or 'reference_measure'")
+    t = p.get("time_col")
+    if t in ref.columns and m in ref.columns and len(ref):
+        # a month of nothing but zeros has no plan yet; comparing with it would be meaningless
+        month = ref[t].dt.to_period("M")
+        ref = ref[ref[m].fillna(0).ne(0).groupby(month).transform("any").astype(bool)]
+    return ref
+
+
 def period_keys(profile: DatasetProfile, time_col: str | None) -> list[str]:
     """Columns that say which period a row belongs to."""
     keys = [time_col] if time_col else []
     keys += [c.name for c in profile.by_role("period")]
-    return keys + [c.name for c in profile.by_role("dimension") if _PERIOD_PART.match(c.name)]
+    return keys + [c.name for c in profile.by_role("dimension") if PERIOD_PART.match(c.name)]
 
 
 def actual_rows(df: pd.DataFrame, p: dict) -> pd.DataFrame:
@@ -142,19 +186,9 @@ def _keys(df: pd.DataFrame, cols: list[str]) -> pd.MultiIndex:
 def comparison_frames(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(actual rows, reference rows) for a spec with "reference", over the same periods.
 
-    The reference values end up in the measure column, whichever layout they came from.
+    Works the same for both layouts.
     """
-    m, col = p["measure"], p.get("scenario_col")
-    ac = actual_rows(df, p)
-    if col:
-        want = p.get("reference_scenario", p["reference"])
-        ref = df[df[col].astype(str).isin(labels_for(df[col], want))]
-    elif p.get("reference_measure"):
-        ref = df[df[p["reference_measure"]].notna()]
-        ref = ref.assign(**{m: ref[p["reference_measure"]]})
-    else:
-        raise ValueError("a spec with 'reference' needs 'scenario_col' or 'reference_measure'")
-
+    ac, ref = actual_rows(df, p), reference_rows(df, p)
     pc = p.get("period_col")
     if pc:
         both = sorted(set(ac[pc].dropna()) & set(ref[pc].dropna()))

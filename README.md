@@ -82,7 +82,7 @@ IBCS_MCP_DATA_DIR=./data IBCS_MCP_MAX_TIER=STATS ibcs-plotly-mcp
 ```
 
 Tools: `load_dataset`, `describe_dataset`, `plan_charts`, `llm_context_bundle`,
-`check_chart`, `render_chart`.
+`analyze_dataset`, `check_chart`, `render_chart`.
 Charts are always rendered locally on the full data; the AI only gets back a
 file path. Without MCP, the same pieces work as a library:
 
@@ -206,6 +206,50 @@ grouped_column(actual, budget, months, reference="PL")
 kpi_card("Revenue", "$1.2M", delta_pct=-3.0, reference="PL")   # "3.0% vs PL"
 ```
 
+### Statistics: what is real, what is noise
+
+```python
+from ibcs_plotly.planner import insights
+
+for f in insights(df)["findings"]:
+    print(f["text"])
+# revenue against 2025: +1,083 (+2.3%). Biggest movements by product: P1 (+3,033.83), ...
+# revenue was above 2025 in 4 of 6 months: the overall gap could come from a few months ...
+```
+
+| Question | Method | Needs |
+|---|---|---|
+| Is it rising or falling? | seasonal Mann-Kendall test, Theil-Sen slope, 99% confidence | 24 months, or 42 days |
+| Which periods are unusual? | distance from a median-based seasonal pattern | 36 months, or 42 days |
+| What drove the change against PY, plan or forecast? | change per category | something to compare with |
+| Is the gap consistent, or a few months? | paired permutation test | 6 matched months |
+| Where will the year end, and will we reach the target? | actuals so far plus your forecast or a statistical one, against plan or last year; the chance comes from simulated futures | 28 months and an unfinished year |
+| What is a typical value? | median and percentiles, and the share held by the top 1% | 20 values |
+| Do a few customers or products carry the total? | share of the top 10%, and how many make up 80% | 10 groups |
+| How reliable is a rate (conversion, churn)? | Wilson range, and the groups that clearly differ | a yes/no column |
+| Where is it heading? | the best of several simple methods, chosen by replaying the past; 80% range | 28 months, or 42 days |
+
+A question the data cannot answer is listed under `skipped` with the reason. Incomplete first and last months
+are left out. Findings describe patterns, not causes, and a forecast does not know about planned price
+changes or lost customers.
+
+Assistants get the same through the `analyze_dataset` tool. It needs a `STATS` ceiling, and withholds figures
+that rest on fewer than `IBCS_MCP_MIN_GROUP` rows. The planner also adds a forecast chart when there is enough
+history and the data has no forecast of its own.
+
+The full-year outlook is also a chart: actual months solid, remaining months hatched, against the plan. If the
+plan does not cover the whole year, last year is used instead and the finding says so. On small tables that are
+already totals, `STATS` withholds most findings; use `insights(df, tier="SAMPLE")` when the reader may see rows.
+
+Single amounts such as invoices or fares are rarely bell-shaped, so nothing here uses "average plus or minus two
+standard deviations" on them.
+
+The functions in `ibcs_plotly.stats` (`trend`, `anomalies`, `drivers`, `consistent_change`, `forecast`,
+`forecast_total`, `distribution`, `concentration`, `rate`) take plain lists and work on their own. They were checked against scipy and pymannkendall, and by simulation: the
+80% range covered 73 to 91% of outcomes across four kinds of series, and 69 to 86% for
+multi-month totals, so treat the range and the chance as slightly optimistic. Series that drift for long stretches still
+trigger false trends more often than the confidence level suggests.
+
 ### LLM-ready export and compliance check
 
 ```python
@@ -249,10 +293,10 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames | 187 | roles, cost measures, budget and forecast, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
-| Synthetic harness | 53 generated files | 2,351 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
-| Real-data harness | 26 open datasets (below) | 1,069 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
-| MCP end to end | stdio server | 1 script | all six tools, tier ceiling, path-traversal refusals |
+| Unit tests | small crafted frames and the datasets below | 255 | roles, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
+| Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
+| MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
 | Assistant test | real Claude sessions using the MCP server, no other tools | 12 prompts | tier ceilings respected, PII masked, small groups hidden, prompt injection in the data not obeyed, path escape refused |
 
 | Dataset | Licence | Rows | Stresses |
@@ -266,6 +310,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 | Seattle weather, flights, titanic, penguins, diamonds | NOAA, seaborn-data | 144 to 53,940 | month names, small groups, no time column |
 | COVID-19 by country (JHU), World Bank GDP | CC BY 4.0 | 13,979 to 161,568 | running totals, aggregates beside countries, ISO country codes |
 | SF building permits, LA parking citations (samples) | public domain | 50,000 each | addresses and owner names, zero-padded lot codes, sparse columns |
+| MTA revenue and staffing (New York State) | open data | 8,994 to 29,270 | real budget beside actuals, several plan versions, unfilled months |
 | US employment, unemployment by industry, population, Iowa electricity, planets, health expenditure, tips, S&P 500 list | vega-datasets, seaborn-data, datahub | 51 to 19,000 | period columns, year/month beside a date, negative changes, a table with no measure |
 
 Real data found problems synthetic data did not, all fixed and covered by unit tests: code columns such as

@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 
 import pandas as pd
 
+from ..stats import NotEnoughData
 from .exposure import Tier
 from .profile import (
     ColumnProfile,
@@ -23,12 +24,15 @@ from .profile import (
     unique_labels,
 )
 from .scenario import (
+    PERIOD_PART,
+    VERSION_NAME,
     actual_rows,
     comparison_frames,
     find_scenario_column,
     find_scenario_measures,
     labels_for,
     period_keys,
+    version_column,
 )
 
 MAX_BAR_CATEGORIES = 30
@@ -49,7 +53,7 @@ class Calculation:
 
 
 CHART_KINDS = ("grouped_column", "horizontal_bar", "variance_waterfall", "small_multiples",
-               "time_series")
+               "time_series", "forecast", "outlook")
 
 
 @dataclass
@@ -98,6 +102,7 @@ class Plan:
 
 def _pick_measure(profile: DatasetProfile, goal: str | None):
     measures = profile.by_role("measure")
+    measures = [m for m in measures if m.n_unique] or measures  # an empty column measures nothing
     if goal:
         for m in measures:
             if m.name.lower() in goal.lower():
@@ -114,6 +119,8 @@ def _dim_rank(d, n_rows: int) -> tuple:
         return (2.5, n)  # iso_code, symbol_code: readable names beat codes
     if n < 2:
         return (2, n)
+    if PERIOD_PART.match(d.name) or VERSION_NAME.search(d.name):
+        return (1.5, n)  # months and plan years are the time axis, not what drives a result
     if n <= MAX_BAR_CATEGORIES:
         return (0, abs(n - 8))  # closest to a comfortable 8 bars
     return (1, n)
@@ -179,11 +186,17 @@ def _eligible(counts: pd.Series, notes: list[str], col: str) -> list:
 
 def _pick_period(profile: DatasetProfile, df: pd.DataFrame, notes: list[str]):
     """Return (period_col, category_col, n_periods, latest, previous) or None."""
+    times = _time_cols(profile)[:1]  # only the primary event date defines periods
     for p in profile.by_role("period"):
+        if times:
+            both = df[[p.name, times[0].name]].dropna()
+            # the same years as the dates: use the dates, which can cut PY to a part-year AC
+            if len(both) and (both[p.name] == both[times[0].name].dt.year).mean() > 0.95:
+                continue
         years = _eligible(df[p.name].dropna().value_counts(), notes, p.name)
         if len(years) >= 2:
             return p.name, None, len(years), years[-1], years[-2]
-    for t in _time_cols(profile)[:1]:  # only the primary event date defines periods
+    for t in times:
         col = df[t.name].dropna()
         if col.empty:
             continue
@@ -359,6 +372,13 @@ def build_plan(
     if actuals and time_cols:
         actuals["time_col"] = time_cols[0].name
     everything = df
+    for sym in list(refs):
+        v = version_column(profile, df, {**actuals, **refs[sym], "measure": measure.name,
+                                         "reference": sym})
+        if v:
+            del refs[sym]
+            warnings.append(f"'{v}' holds several versions of the {_REFERENCE_NAME[sym]} for the "
+                            f"same period: keep one version to compare AC with {sym}.")
     if actuals:
         df = actual_rows(df, {**actuals, "measure": measure.name})
         if df.empty:
@@ -514,6 +534,24 @@ def build_plan(
                 dict(base, calc="rolling", window=win),
                 f"Smooths noise; the raw {unit}ly series is shown behind it."))
 
+        if reveal and "FC" not in refs:
+            from .insights import (  # insights builds on this module
+                enough_to_forecast,
+                horizon_for,
+                period_series,
+            )
+
+            try:
+                series = period_series(df, t, m, agg)
+            except NotEnoughData:
+                series = None
+            if series is not None and enough_to_forecast(series):
+                charts.append(ChartSpec(
+                    "forecast", f"{ml}: next {horizon_for(series)} {series.grain}s",
+                    dict(measure=m, time_col=t, agg=agg, horizon=horizon_for(series)),
+                    "A statistical forecast with an 80% range, assuming the past pattern "
+                    "continues. Known events are not in it."))
+
     if actuals:
         for c in charts:
             c.params = {**actuals, **c.params}
@@ -527,6 +565,25 @@ def build_plan(
             calcs.append(Calculation(
                 f"delta_{sym.lower()}", f"Variance {ml} AC-{sym}", f"{agg}(AC) - {agg}({sym})",
                 [m], True, "over the periods that have both"))
+    if reveal and time_cols and agg in ("sum", "count"):
+        from .insights import outlook_data  # insights builds on this module
+
+        base = {**actuals, "measure": m, "time_col": time_cols[0].name, "agg": agg, **polarity}
+        if "PL" in refs:
+            base.update(reference="PL", **refs["PL"])
+        if "FC" in refs:
+            base["forecast_measure"] = refs["FC"].get("reference_measure", "")
+        if agg_dims and dims and dims[0].name in agg_dims:
+            base.update(category=dims[0].name, exclude=agg_dims[dims[0].name])
+        try:
+            o = outlook_data(everything, base, simulate=False)
+        except (NotEnoughData, ValueError):
+            o = None
+        if o is not None:
+            charts.insert(0, ChartSpec(
+                "outlook", f"{ml}: {o.year} full-year outlook", base,
+                f"Actuals so far, then {o.source} for the remaining months"
+                + (f", against {o.reference}." if o.reference else ".")))
 
     if not charts:
         warnings.append("No IBCS chart fits: need a dimension or two comparable periods.")

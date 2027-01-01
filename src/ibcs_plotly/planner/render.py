@@ -6,9 +6,11 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from ..charts import (
+    forecast_line,
     grouped_column,
     horizontal_bar,
     line_comparison,
+    outlook_column,
     small_multiples,
     variance_waterfall,
 )
@@ -22,6 +24,7 @@ ALLOWED_AGGS = ("sum", "mean", "median", "min", "max", "count", "nunique")
 ALLOWED_CALCS = ("trend", "ytd", "rolling")
 MAX_TOP_N = 200
 MAX_WINDOW = 36
+MAX_HORIZON = 90
 MAX_EXCLUDE = 500
 
 
@@ -35,6 +38,8 @@ def _validate(p: dict) -> None:
         raise ValueError(f"top_n must be between 1 and {MAX_TOP_N}")
     if not 1 <= int(p.get("window", 3)) <= MAX_WINDOW:
         raise ValueError(f"window must be between 1 and {MAX_WINDOW}")
+    if p.get("horizon") is not None and not 1 <= int(p["horizon"]) <= MAX_HORIZON:
+        raise ValueError(f"horizon must be between 1 and {MAX_HORIZON}")
     if p.get("grain", "month") not in ("day", "month"):
         raise ValueError("grain must be 'day' or 'month'")
     if not isinstance(p.get("higher_is_better", True), bool):
@@ -56,7 +61,7 @@ def _prepare(df: pd.DataFrame, p: dict, coerced: bool) -> pd.DataFrame:
     if len(set(names)) != len(names):
         raise ValueError("duplicate column names: rename them before planning")
     need = {p.get(k) for k in ("measure", "category", "panel", "time_col", "period_col",
-                                "scenario_col", "reference_measure")}
+                                "scenario_col", "reference_measure", "forecast_measure")}
     need |= set(p.get("match_on", []))
     need |= {n.rsplit("__ibcs_", 1)[0] for n in need if isinstance(n, str) and "__ibcs_" in n}
     df = df.loc[:, [n in need for n in names]]
@@ -181,6 +186,36 @@ def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
         ac_name=str(cur), py_name=str(prev), theme=theme)
 
 
+def _periods(df: pd.DataFrame, p: dict):
+    """(AC rows, comparison rows, previous period) for a prepared frame."""
+    if "reference" in p:
+        return *comparison_frames(df, p), None
+    if not p.get("period_col"):
+        return df, df.iloc[0:0], None
+    cur, prev = _resolve(df, p["period_col"], p.get("current"), p.get("previous"))
+    df_ac, df_py, prev = compare_periods(df, p["period_col"], cur, prev)
+    if p.get("like_for_like", True):
+        df_py = _like_for_like(df, p["period_col"], cur, df_py)
+    return df_ac, df_py, prev
+
+
+def _without(df: pd.DataFrame, p: dict) -> pd.DataFrame:
+    drop = set(p.get("exclude", []))
+    for col in (p.get("category"), p.get("panel")):
+        if drop and col in df.columns:
+            df = df[~df[col].astype(str).isin(drop)]
+    return df
+
+
+def comparison(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+    """The rows a comparison chart is built from, and the reference's name ("PL", "2025")."""
+    df = _without(_prepare(df, p, coerced=True), p)
+    if "reference" not in p and "scenario" in p:
+        df = actual_rows(df, p)
+    ac, ref, prev = _periods(df, p)
+    return ac, ref, str(p.get("reference", prev))
+
+
 def render_spec(
     df: pd.DataFrame, spec: ChartSpec | dict, theme: IBCSTheme = DEFAULT_THEME,
     *, coerced: bool = False,
@@ -192,14 +227,17 @@ def render_spec(
     _validate(p)
     df = _prepare(df, p, coerced)
     measure, how = p.get("measure"), p.get("agg", "sum")
-    drop = set(p.get("exclude", []))
-    for col in (p.get("category"), p.get("panel")):
-        if drop and col in df.columns:
-            df = df[~df[col].astype(str).isin(drop)]
-
+    df = _without(df, p)
     compares = "reference" in p  # AC against plan, forecast or a PY scenario
-    if compares and spec.kind in ("small_multiples", "time_series"):
+    if compares and spec.kind in ("small_multiples", "time_series", "forecast"):
         raise ValueError(f"{spec.kind} does not support 'reference'")
+    if spec.kind == "outlook":
+        from .insights import outlook_data  # insights builds on this module
+
+        o = outlook_data(df, p, simulate=False)
+        return outlook_column(o.labels, o.ac, o.fc, o.reference_values,
+                              reference=o.reference or "PL",
+                              higher_is_better=p.get("higher_is_better", True), theme=theme)
     if not compares and ("scenario" in p or "scenario_col" in p):
         df = actual_rows(df, p)
 
@@ -211,19 +249,18 @@ def render_spec(
             panels[str(k)] = (_bucket_labels(s.index, grain), list(s.values))
         return small_multiples(panels, theme=theme)
 
+    if spec.kind == "forecast":
+        from .insights import forecast_points  # insights builds on this module
+
+        hist, ahead, fc = forecast_points(df, p)
+        return forecast_line([str(i) for i in hist.values.index], hist.values.values,
+                             ahead, fc.values, fc.low, fc.high, theme=theme)
+
     if spec.kind == "time_series":
         return _time_series(df, p, theme)
 
     cat, hib = p["category"], p.get("higher_is_better", True)
-    cur = prev = None
-    df_ac, df_py = df, df.iloc[0:0]
-    if compares:
-        df_ac, df_py = comparison_frames(df, p)
-    elif p.get("period_col"):
-        cur, prev = _resolve(df, p["period_col"], p.get("current"), p.get("previous"))
-        df_ac, df_py, prev = compare_periods(df, p["period_col"], cur, prev)
-        if p.get("like_for_like", True):
-            df_py = _like_for_like(df, p["period_col"], cur, df_py)
+    df_ac, df_py, _ = _periods(df, p)
 
     ac = _agg(df_ac, cat, measure, how)
     py = _agg(df_py, cat, measure, how) if len(df_py) else pd.Series(dtype=float)

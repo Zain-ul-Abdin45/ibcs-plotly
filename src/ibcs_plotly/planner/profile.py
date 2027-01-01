@@ -112,7 +112,7 @@ def _parse_numeric_text(s: pd.Series) -> pd.Series | None:
     eu = sample.str.fullmatch(r"[^\d]*\d{1,3}(\.\d{3})*,\d+[^\d]*").mean() > 0.5
 
     def clean(x: pd.Series) -> pd.Series:
-        neg = x.str.fullmatch(r"\(.*\)")
+        neg = x.str.fullmatch(r"\(.*\)", na=False).astype(bool)
         x = x.str.replace(_CURRENCY, "", regex=True).str.strip("()%")
         x = x.str.replace(".", "", regex=False).str.replace(",", ".", regex=False) if eu \
             else x.str.replace(",", "", regex=False)
