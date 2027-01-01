@@ -10,16 +10,32 @@ The *operator* (whoever launches the server) controls exposure:
                       name/value heuristics (which are best-effort, not a guarantee)
   IBCS_MCP_MIN_GROUP  category counts below this are hidden in STATS (default 5)
   IBCS_MCP_MAX_BYTES  largest file load_dataset will read (default 100 MB)
+  IBCS_MCP_CACHE_BYTES memory for loaded datasets (default 2 GB); the least recently used
+                      are dropped and read again when next needed
+  IBCS_MCP_MAX_CONCURRENCY tool calls that may run at once (default: CPU count)
+  IBCS_MCP_OUTPUT_DIR where charts are written (default: the data directory)
+  IBCS_MCP_OUTPUT_URL base URL that serves the output directory; adds a link to results
 The AI can request a lower tier per call but cannot exceed the ceiling.
 Rendering always happens locally on the full data; the AI only receives the
 chart file path, not the rows.
+
+To serve a team over HTTP, see http_server.py.
 """
 
 from __future__ import annotations
 
+import contextvars
 import functools
+import json
+import logging
 import os
+import secrets
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -35,31 +51,64 @@ from .planner import (
     render_spec,
 )
 from .planner.exposure import MIN_GROUP
+from .planner.profile import DatasetProfile, coerce_types, profile_dataframe
 
 MAX_DATASETS = 20
 DEFAULT_MAX_BYTES = 100 * 1024 * 1024
+DEFAULT_CACHE_BYTES = 2 * 1024 * 1024 * 1024
+audit_log = logging.getLogger("ibcs_plotly.audit")
+current_user: contextvars.ContextVar[str] = contextvars.ContextVar("ibcs_user", default="local")
 # low_memory=False: chunked type inference yields mixed-type columns on large files
 _READERS = {".csv": functools.partial(pd.read_csv, low_memory=False),
             ".parquet": pd.read_parquet, ".json": pd.read_json, ".xlsx": pd.read_excel}
 
 
+@dataclass(frozen=True)
+class _Meta:
+    """What is kept beside a cached frame, so no tool call repeats the expensive work."""
+
+    source: Path
+    version: tuple[int, int]  # (mtime_ns, size) of the file when it was read
+    n_bytes: int
+    profile: DatasetProfile
+
+
+def _version(path: Path) -> tuple[int, int]:
+    st = path.stat()
+    return st.st_mtime_ns, st.st_size
+
+
 class Session:
-    """Holds loaded datasets and the operator's exposure policy."""
+    """Caches loaded datasets and holds the operator's exposure policy. Thread-safe.
+
+    stateless: for several users or replicas. A dataset's name is its path inside data_dir, so
+    any replica can answer any call (reading the file on first use), users cannot replace each
+    other's datasets, and a changed file is picked up. Charts get unique file names.
+    """
 
     def __init__(self, data_dir: str | Path, max_tier: Tier = Tier.SCHEMA,
                  allow_pii: bool = False, pii_columns: tuple[str, ...] = (),
-                 max_bytes: int = DEFAULT_MAX_BYTES, min_group: int = MIN_GROUP):
+                 max_bytes: int = DEFAULT_MAX_BYTES, min_group: int = MIN_GROUP,
+                 cache_bytes: int = DEFAULT_CACHE_BYTES, output_dir: str | Path | None = None,
+                 output_url: str | None = None, stateless: bool = False):
         self.data_dir = Path(data_dir).resolve()
+        self.output_dir = Path(output_dir).resolve() if output_dir else self.data_dir
+        self.output_url = output_url.rstrip("/") if output_url else None
         self.max_tier = max_tier
         self.allow_pii = allow_pii
         self.pii_columns = tuple(pii_columns)
         self.max_bytes = max_bytes
         self.min_group = min_group
-        self.datasets: dict[str, pd.DataFrame] = {}
+        self.cache_bytes = cache_bytes
+        self.stateless = stateless
+        self.datasets: OrderedDict[str, pd.DataFrame] = OrderedDict()  # typed; oldest use first
+        self._meta: dict[str, _Meta] = {}  # outlives eviction: says where to read a name from
+        self._lock = threading.Lock()  # guards the two dicts above; never held while reading
+        self._loading: dict[str, threading.Lock] = {}  # one reader per dataset at a time
         self._written: set[Path] = set()  # files this session created; the only ones it may replace
 
     @classmethod
-    def from_env(cls) -> "Session":
+    def from_env(cls, stateless: bool = False) -> "Session":
         data_dir = os.environ.get("IBCS_MCP_DATA_DIR")
         if not data_dir:
             raise SystemExit("Set IBCS_MCP_DATA_DIR to the directory the AI may read from.")
@@ -68,38 +117,94 @@ class Session:
         return cls(data_dir, Tier.parse(os.environ.get("IBCS_MCP_MAX_TIER", "SCHEMA")),
                    os.environ.get("IBCS_MCP_ALLOW_PII") == "1", pii,
                    int(os.environ.get("IBCS_MCP_MAX_BYTES", DEFAULT_MAX_BYTES)),
-                   int(os.environ.get("IBCS_MCP_MIN_GROUP", MIN_GROUP)))
+                   int(os.environ.get("IBCS_MCP_MIN_GROUP", MIN_GROUP)),
+                   int(os.environ.get("IBCS_MCP_CACHE_BYTES", DEFAULT_CACHE_BYTES)),
+                   os.environ.get("IBCS_MCP_OUTPUT_DIR"), os.environ.get("IBCS_MCP_OUTPUT_URL"),
+                   stateless)
 
-    def load(self, path: str, name: str | None = None) -> dict:
+    def _resolve(self, path: str) -> Path:
+        """The file behind a caller's path; refuses anything outside the data directory."""
         full = (self.data_dir / path).resolve()
         if not full.is_relative_to(self.data_dir):
             raise PermissionError("path escapes IBCS_MCP_DATA_DIR")
-        reader = _READERS.get(full.suffix.lower())
-        if reader is None:
+        if full.suffix.lower() not in _READERS:
             raise ValueError(f"unsupported file type {full.suffix!r}; use {sorted(_READERS)}")
         if not full.is_file():
             raise FileNotFoundError(path)
-        if full.stat().st_size > self.max_bytes:
+        return full
+
+    def _read(self, name: str, full: Path) -> tuple[pd.DataFrame, _Meta]:
+        """Read, type and profile a file once, then cache the result under `name`."""
+        version = _version(full)
+        if version[1] > self.max_bytes:
             raise ValueError(f"file is larger than the {self.max_bytes}-byte limit")
-        name = name or full.stem
-        if name not in self.datasets and len(self.datasets) >= MAX_DATASETS:
-            raise ValueError(f"at most {MAX_DATASETS} datasets can be loaded at once")
         try:
-            self.datasets[name] = reader(full)
+            raw = _READERS[full.suffix.lower()](full)
         except ImportError as e:
             raise ValueError(f"missing optional dependency for {full.suffix}: {e}") from e
         except Exception as e:  # parser messages can quote file content: keep them server-side
             raise ValueError(f"could not parse {full.name} as {full.suffix[1:]}") from e
-        df = self._df(name)
+        df = coerce_types(raw)
+        meta = _Meta(full, version, int(df.memory_usage(deep=True).sum()),
+                     profile_dataframe(df, self.pii_columns, coerced=True))
+        with self._lock:
+            self.datasets[name] = df
+            self.datasets.move_to_end(name)
+            self._meta[name] = meta
+            # the newest dataset always stays, even if it alone is over budget
+            while len(self.datasets) > 1 and (
+                    len(self.datasets) > MAX_DATASETS
+                    or sum(self._meta[n].n_bytes for n in self.datasets) > self.cache_bytes):
+                self.datasets.popitem(last=False)
+        return df, meta
+
+    def _loading_lock(self, name: str) -> threading.Lock:
+        with self._lock:
+            return self._loading.setdefault(name, threading.Lock())
+
+    def load(self, path: str, name: str | None = None) -> dict:
+        full = self._resolve(path)
+        if self.stateless:
+            name = full.relative_to(self.data_dir).as_posix()
+            df, _ = self._get(name)
+        else:
+            name = name or full.stem
+            with self._loading_lock(name):
+                df, _ = self._read(name, full)
         return {"name": name, "n_rows": len(df), "n_columns": df.shape[1],
                 "max_tier": self.max_tier.name}
 
-    def _df(self, name: str) -> pd.DataFrame:
-        try:
-            return self.datasets[name]
-        except KeyError:
-            raise ValueError(f"dataset {name!r} is not loaded; call load_dataset first "
-                             f"(loaded: {sorted(self.datasets)})") from None
+    def _cached(self, name: str) -> tuple[pd.DataFrame, _Meta] | None:
+        with self._lock:
+            df = self.datasets.get(name)
+            if df is None:
+                return None
+            self.datasets.move_to_end(name)
+            return df, self._meta[name]
+
+    def _get(self, name: str) -> tuple[pd.DataFrame, _Meta]:
+        """A dataset by name, reading its file if it is not in memory (or, stateless, changed)."""
+        if self.stateless:
+            if not Path(name).suffix:
+                raise ValueError(f"unknown dataset {name!r}; use the name load_dataset returned "
+                                 "(the file path, e.g. 'sales.csv')")
+            full = self._resolve(name)
+            name = full.relative_to(self.data_dir).as_posix()
+        else:
+            hit = self._cached(name)
+            if hit:
+                return hit
+            meta = self._meta.get(name)
+            if meta is None:
+                raise ValueError(f"dataset {name!r} is not loaded; call load_dataset first "
+                                 f"(loaded: {sorted(self._meta)})")
+            full = self._resolve(str(meta.source))
+
+        with self._loading_lock(name):  # callers that waited here find it cached
+            hit = self._cached(name)
+            if hit and (not self.stateless or hit[1].version == _version(full)):
+                return hit
+            return self._read(name, full)
 
     @staticmethod
     def _spec(spec) -> ChartSpec:
@@ -118,22 +223,22 @@ class Session:
         return clamp_tier(Tier.parse(requested), self.max_tier)
 
     def describe(self, name: str, tier: str = "SCHEMA", sample_rows: int = 20) -> dict:
-        return expose(self._df(name), self._tier(tier), sample_rows=sample_rows,
-                      allow_pii=self.allow_pii, pii_columns=self.pii_columns,
-                      min_group=self.min_group)
+        df, meta = self._get(name)
+        return expose(df, self._tier(tier), sample_rows=sample_rows, allow_pii=self.allow_pii,
+                      min_group=self.min_group, profile=meta.profile, coerced=True)
 
     def plan(self, name: str, tier: str = "SCHEMA", goal: str | None = None) -> dict:
-        t = self._tier(tier)
-        plan = build_plan(self._df(name), t, goal, pii_columns=self.pii_columns)
+        df, meta = self._get(name)
+        plan = build_plan(df, self._tier(tier), goal, profile=meta.profile, coerced=True)
         return {**plan.to_dict(), "markdown": plan.to_markdown()}
 
     def context(self, name: str, tier: str = "SCHEMA", goal: str | None = None) -> dict:
-        return llm_context(self._df(name), self._tier(tier), goal,
-                           allow_pii=self.allow_pii, pii_columns=self.pii_columns,
-                           min_group=self.min_group)
+        df, meta = self._get(name)
+        return llm_context(df, self._tier(tier), goal, allow_pii=self.allow_pii,
+                           min_group=self.min_group, profile=meta.profile, coerced=True)
 
     def check(self, name: str, spec: dict) -> list[dict]:
-        fig = render_spec(self._df(name), self._spec(spec))
+        fig = render_spec(self._get(name)[0], self._spec(spec), coerced=True)
         findings = [f.to_dict() for f in check_figure(fig)]
         if self.max_tier < Tier.STATS:
             # messages quote figure values (axis starts, bar counts): rule + severity only
@@ -141,16 +246,24 @@ class Session:
         return findings
 
     def render(self, name: str, spec: dict, out_path: str) -> dict:
-        out = (self.data_dir / out_path).resolve()
-        if not out.is_relative_to(self.data_dir) or out.suffix not in (".html", ".json"):
-            raise PermissionError("output must be a .html or .json file under IBCS_MCP_DATA_DIR")
+        out = (self.output_dir / out_path).resolve()
+        if not out.is_relative_to(self.output_dir) or out.suffix not in (".html", ".json"):
+            where = "IBCS_MCP_DATA_DIR" if self.output_dir == self.data_dir \
+                else "IBCS_MCP_OUTPUT_DIR"
+            raise PermissionError(f"output must be a .html or .json file under {where}")
+        if self.stateless:  # users and replicas share the folder: never reuse a name
+            out = out.with_name(f"{out.stem}-{secrets.token_hex(8)}{out.suffix}")
         if out.exists() and out not in self._written:
             raise FileExistsError("refusing to overwrite a file this session did not create")
-        fig = render_spec(self._df(name), self._spec(spec))
+        fig = render_spec(self._get(name)[0], self._spec(spec), coerced=True)
         self._written.add(out)
         out.write_text(fig.to_html(include_plotlyjs="cdn") if out.suffix == ".html"
                        else fig.to_json())
-        return {"written": str(out)}
+        result = {"written": str(out)}
+        if self.output_url:
+            rel = quote(out.relative_to(self.output_dir).as_posix())
+            result["url"] = f"{self.output_url}/{rel}"
+        return result
 
 
 def _tool_error_class():
@@ -177,7 +290,47 @@ def _guard(fn):
     return wrapper
 
 
-def build_server(session: Session):
+def _audit(tool: str, kwargs: dict, started: float, error: str | None) -> None:
+    """One JSON line per call: who, what, outcome. Never cell values, goals or specs."""
+    audit_log.info(json.dumps({
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "user": current_user.get(), "tool": tool,
+        "dataset": kwargs.get("name") or kwargs.get("path"), "tier": kwargs.get("tier"),
+        "ok": error is None, "error": error,
+        "ms": round((time.perf_counter() - started) * 1000)}))
+
+
+def _tool(limiter):
+    """Run a tool in a worker thread, so a slow chart never blocks other users or health checks.
+
+    `limiter` caps how many run at once: each may need memory for a copy of its columns.
+    """
+    def decorate(fn):
+        import anyio.to_thread
+
+        guarded = _guard(fn)
+
+        @functools.wraps(fn)
+        async def wrapper(**kwargs):
+            started, error = time.perf_counter(), "Cancelled"
+            try:
+                result = await anyio.to_thread.run_sync(
+                    functools.partial(guarded, **kwargs), limiter=limiter)
+                error = None
+                return result
+            except Exception as e:
+                error = type(e.__context__ or e).__name__  # the refusal behind a ToolError
+                raise
+            finally:
+                _audit(fn.__name__, kwargs, started, error)
+
+        return wrapper
+
+    return decorate
+
+
+def build_server(session: Session, max_concurrency: int | None = None, **server_options):
+    """server_options are passed to the MCP SDK's server class."""
     try:
         from mcp.server.mcpserver import MCPServer as Server  # mcp >= 2
     except ImportError:
@@ -186,42 +339,48 @@ def build_server(session: Session):
         except ImportError as e:  # pragma: no cover
             raise SystemExit("Install the MCP extra: pip install 'ibcs-plotly[mcp]'") from e
 
-    mcp = Server("ibcs-plotly")
+    import anyio
+
+    mcp = Server("ibcs-plotly", **server_options)
+    tool = _tool(anyio.CapacityLimiter(
+        max_concurrency or int(os.environ.get("IBCS_MCP_MAX_CONCURRENCY", 0))
+        or os.cpu_count() or 1))
 
     @mcp.tool()
-    @_guard
+    @tool
     def load_dataset(path: str, name: str | None = None) -> dict:
-        """Load a CSV/Parquet/JSON/XLSX file from the operator's data directory."""
+        """Load a CSV/Parquet/JSON/XLSX file from the operator's data directory.
+        Use the `name` it returns in later calls; a shared server ignores a custom name."""
         return session.load(path, name)
 
     @mcp.tool()
-    @_guard
+    @tool
     def describe_dataset(name: str, tier: str = "SCHEMA", sample_rows: int = 20) -> dict:
         """Describe a dataset at an exposure tier: SCHEMA, STATS, SAMPLE or FULL.
         Capped by the operator's ceiling; start at SCHEMA and escalate only if needed."""
         return session.describe(name, tier, sample_rows)
 
     @mcp.tool()
-    @_guard
+    @tool
     def plan_charts(name: str, tier: str = "SCHEMA", goal: str | None = None) -> dict:
         """Return a development plan: column roles, feasible calculations
         (variance, share, rank, YTD...), IBCS chart specs, warnings, next steps."""
         return session.plan(name, tier, goal)
 
     @mcp.tool()
-    @_guard
+    @tool
     def llm_context_bundle(name: str, tier: str = "SCHEMA", goal: str | None = None) -> dict:
         """One bundle (instructions + data view + plan + spec schema) at an exposure tier."""
         return session.context(name, tier, goal)
 
     @mcp.tool()
-    @_guard
+    @tool
     def check_chart(name: str, spec: dict) -> list[dict]:
         """Render a ChartSpec locally and return IBCS compliance findings (no data leaves)."""
         return session.check(name, spec)
 
     @mcp.tool()
-    @_guard
+    @tool
     def render_chart(name: str, spec: dict, out_path: str) -> dict:
         """Render a ChartSpec from plan_charts to an .html or .json file."""
         return session.render(name, spec, out_path)
