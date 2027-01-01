@@ -393,8 +393,9 @@ def build_plan(
     agg = "count" if m == "*" else ("mean" if is_ratio else "sum")
     if is_ratio and reveal:
         warnings.append(
-            f"'{ml}' looks like a ratio/rate: charts average it. For a weighted rate, "
-            "compute numerator / denominator per group instead.")
+            f"'{ml}' looks like a ratio, price or reading: charts average it. If it "
+            "adds up, set agg to sum in the chart spec. For a weighted rate, compute "
+            "numerator / denominator per group instead.")
     polarity: dict = {}  # added to the specs of charts that color variance
     if _named_like_cost(m):
         if reveal and measure.mean is not None and measure.mean < 0:
