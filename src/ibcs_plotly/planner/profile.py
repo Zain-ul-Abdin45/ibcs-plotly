@@ -53,6 +53,8 @@ _ID_LIKE_TEXT = re.compile(
     r"(?i:invoice|order|ticket|ref|sku|stock_?code|account|serial|number|^no$|_no$)"
     r"|(?i:(^|[\s_-])id($|[\s_-]))|[a-z]ID$")
 _CODE_VALUE = re.compile(r"[A-Za-z]{1,3}[-_ ]?\d+")
+_SCENARIO_NAME = re.compile(r"(^|[\W_]|[a-z](?=[A-Z]))(actuals?|budget(ed)?|forecast(ed)?|fcst)"
+                            r"($|[\W_]|(?-i:(?=[A-Z])))", re.I)
 _PERIOD_NAME = re.compile(r"^(year|yr|fy|fiscal_?year)$", re.I)
 
 
@@ -224,6 +226,8 @@ def _role(s: pd.Series, name: str, n_rows: int, n_unique: int) -> str:
             return "dimension" if repeats else "id"  # code lists vs. row keys
         if n_rows > 20 and n_unique == n_rows and pd.api.types.is_integer_dtype(s):
             return "id"
+        if _SCENARIO_NAME.search(name):
+            return "measure"  # the same round budget every month is still an amount, not a code
         if pd.api.types.is_integer_dtype(s) and n_unique <= 12 and n_rows > 4 * n_unique:
             return "dimension"  # small-integer codes behave like categories
         return "measure"

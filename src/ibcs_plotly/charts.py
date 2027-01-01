@@ -20,6 +20,7 @@ def grouped_column(
     *,
     show_py: bool = True,
     higher_is_better: bool = True,
+    reference: str = "PY",
     theme: IBCSTheme = DEFAULT_THEME,
     height: int = 320,
 ) -> go.Figure:
@@ -29,6 +30,8 @@ def grouped_column(
     show_py: when False, only AC is drawn and the variance pin is omitted -
         use this when there is no valid comparison period.
     higher_is_better: False for costs, churn, defects...: increases are drawn red.
+    reference: what `py` holds: "PY" previous period, "PL" plan/budget (outlined) or
+        "FC" forecast (hatched).
 
     Where PY is zero, negative or missing a percentage is undefined: the pin reads "n/a".
     """
@@ -45,7 +48,7 @@ def grouped_column(
     )
     if show_py:
         fig.add_trace(go.Bar(
-            x=list(labels), y=py, name="PY", marker_color=theme.py,
+            x=list(labels), y=py, name=reference, marker=theme.reference_marker(reference),
             width=0.7,
         ), row=1, col=1)
 
@@ -58,7 +61,7 @@ def grouped_column(
         up, down = theme.variance_colors(higher_is_better)
         colors = [up if v > 0 else down if v < 0 else theme.var_pos for v in var_pct]
         fig.add_trace(go.Bar(
-            x=list(labels), y=var_pct, name="Delta vs PY %",
+            x=list(labels), y=var_pct, name=f"Delta vs {reference} %",
             marker_color=colors, width=0.12,
         ), row=2, col=1)
         fig.add_hline(y=0, line_width=0.5, line_color=theme.border, row=2, col=1)
@@ -84,6 +87,7 @@ def horizontal_bar(
     py=None,
     *,
     show_py: bool = True,
+    reference: str = "PY",
     theme: IBCSTheme = DEFAULT_THEME,
     height: int | None = None,
 ) -> go.Figure:
@@ -91,6 +95,7 @@ def horizontal_bar(
 
     IBCS discourages pie charts for composition - a sorted bar reads
     magnitude and rank in one shot, which a pie cannot do reliably.
+    reference: what `py` holds: "PY", "PL" (plan/budget) or "FC" (forecast).
     """
     labels = list(labels)
     ac = list(ac)
@@ -105,7 +110,7 @@ def horizontal_bar(
     fig = go.Figure()
     if show_py:
         fig.add_trace(go.Bar(
-            y=labels, x=py, name="PY", marker_color=theme.py,
+            y=labels, x=py, name=reference, marker=theme.reference_marker(reference),
             orientation="h", width=0.62,
         ))
     fig.add_trace(go.Bar(

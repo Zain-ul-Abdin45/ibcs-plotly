@@ -7,6 +7,9 @@ the same way so a reader never has to re-learn a legend from chart to chart.
 
 from dataclasses import dataclass
 
+# What a bar can be compared with, and how the legend spells it out
+REFERENCES = {"PY": "Prev. period", "PL": "Plan / budget", "FC": "Forecast"}
+
 
 @dataclass(frozen=True)
 class IBCSTheme:
@@ -20,6 +23,18 @@ class IBCSTheme:
     text_secondary: str = "#73726C"
     border: str = "#D3D1C7"
     font_family: str = "Inter, Arial, sans-serif"
+
+    def reference_marker(self, reference: str = "PY") -> dict:
+        """Bar style of a comparison value: PY light solid, PL outlined, FC hatched."""
+        if reference == "PY":
+            return dict(color=self.py)
+        if reference not in REFERENCES:
+            raise ValueError(f"reference must be one of {list(REFERENCES)}")
+        outline = dict(color=self.bg_card, line=dict(color=self.ac, width=1.5))
+        if reference == "FC":
+            outline["pattern"] = dict(shape="/", fgcolor=self.ac, bgcolor=self.bg_card,
+                                      size=6, solidity=0.25)
+        return outline
 
     def variance_colors(self, higher_is_better: bool = True) -> tuple[str, str]:
         """(color of an increase, color of a decrease): green is good news, whatever the sign."""

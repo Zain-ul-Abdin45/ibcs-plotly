@@ -59,6 +59,13 @@ jobs:
           cost = build_plan(df.rename(columns={"revenue": "cost"}), "STATS")
           flags = {c.kind: c.params.get("higher_is_better") for c in cost.charts}
           assert flags["variance_waterfall"] is False, "a rising cost must be red"
+          ahead = df.assign(scenario="Budget", revenue=5.0)
+          both = pd.concat([df[df["date"] < "2026-04-01"].assign(scenario="Actual"), ahead])
+          spec = next(c for c in build_plan(both, "STATS").charts
+                      if c.params.get("reference") == "PL")
+          fig = render_spec(both, spec)
+          assert list(fig.data[0].x) == ["1", "2", "3"], "budget must stop where actuals stop"
+          assert sum(fig.data[0].y) == 90 * 5.0, "budget total"
           print("smoke ok:", sorted(kinds))
           PY
       - name: HTTP smoke test (two servers share work, and refuse unknown callers)

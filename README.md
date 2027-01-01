@@ -179,6 +179,33 @@ variance_waterfall(labels, ac, py, higher_is_better=False)
 kpi_card("Operating cost", "$1.2M", delta_pct=4.0, higher_is_better=False)   # red, up arrow
 ```
 
+### Budget and forecast
+
+The planner compares actuals (AC) with a plan or budget (PL) and a forecast (FC), from either layout:
+
+| Layout | Example | Recognised by |
+|---|---|---|
+| columns | `revenue_actual`, `revenue_budget`, `revenue_forecast` (or `revenue`, `budget`) | `actual`, `budget`, `plan`, `target`, `forecast`... in the name |
+| rows | `scenario` = Actual / Budget / Forecast, beside one `revenue` column | those words as the labels |
+
+Each reference gets a column chart by period and a variance waterfall by dimension. Plan bars are outlined
+and forecast bars hatched.
+
+- Only periods that have both values are compared, for the latest year that has both. Actuals up to June are
+  compared with the budget up to June, also when the months ahead are filled with 0.
+- All other charts use the actual rows only, so a budget is never added to the actuals.
+- Budgets are matched by month. A budget that looks quarterly or yearly is flagged `needs_work`, and daily
+  actuals that stop mid-month get a warning.
+- With several versions ("Budget v1", "Budget v2") nothing is compared until you pick one:
+  set `reference` to `"PL"` and `reference_scenario` to the label in the chart spec.
+
+Without the planner, pass the values yourself:
+
+```python
+grouped_column(actual, budget, months, reference="PL")
+kpi_card("Revenue", "$1.2M", delta_pct=-3.0, reference="PL")   # "3.0% vs PL"
+```
+
 ### LLM-ready export and compliance check
 
 ```python
@@ -222,7 +249,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames | 160 | roles, cost measures, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames | 187 | roles, cost measures, budget and forecast, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 53 generated files | 2,351 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 26 open datasets (below) | 1,069 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all six tools, tier ceiling, path-traversal refusals |
