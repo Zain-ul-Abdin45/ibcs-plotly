@@ -167,6 +167,18 @@ At the SAMPLE tier the email column is masked in every row:
 
 <img src="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/exposure_preview_masked_rows.png" alt="Masked rows at the SAMPLE tier" width="800">
 
+### Costs, churn and other measures where less is better
+
+Green means good news, so for a cost an increase is red. The planner decides this from the column name
+(`cost`, `expense`, `churn`, `defects`...) and says so in the plan's warnings. To decide yourself, set it on
+the chart spec, or on the chart, KPI card or legend directly:
+
+```python
+plan.charts[0].params["higher_is_better"] = False
+variance_waterfall(labels, ac, py, higher_is_better=False)
+kpi_card("Operating cost", "$1.2M", delta_pct=4.0, higher_is_better=False)   # red, up arrow
+```
+
 ### LLM-ready export and compliance check
 
 ```python
@@ -210,7 +222,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames | 135 | roles, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames | 160 | roles, cost measures, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 53 generated files | 2,351 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 26 open datasets (below) | 1,069 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all six tools, tier ceiling, path-traversal refusals |

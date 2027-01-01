@@ -51,10 +51,12 @@ def kpi_card(
     *,
     suffix: str = "",
     na_reason: str = "N/A",
+    higher_is_better: bool = True,
 ) -> str:
     """Returns an HTML snippet - pass to st.markdown(..., unsafe_allow_html=True).
 
     label, value, suffix and na_reason are HTML-escaped, so data-derived text is safe.
+    higher_is_better: False for costs, churn, defects...: an increase is shown in red.
     """
     label, value, suffix, na_reason = (
         html.escape(str(s)) for s in (label, value, suffix, na_reason)
@@ -62,7 +64,8 @@ def kpi_card(
     if delta_pct is None:
         delta_html = f'<div class="ibcs-kpi-delta-na">{na_reason}</div>'
     elif np.isfinite(delta_pct):
-        cls = "ibcs-kpi-delta-pos" if delta_pct >= 0 else "ibcs-kpi-delta-neg"
+        good = delta_pct >= 0 if higher_is_better else delta_pct <= 0
+        cls = "ibcs-kpi-delta-pos" if good else "ibcs-kpi-delta-neg"
         arrow = "↑" if delta_pct >= 0 else "↓"
         delta_html = f'<div class="{cls}">{arrow} {abs(delta_pct):.1f}% vs PY</div>'
     else:
@@ -75,7 +78,9 @@ def kpi_card(
     </div>"""
 
 
-def legend_html(theme: IBCSTheme = DEFAULT_THEME, *, show_py: bool = True) -> str:
+def legend_html(theme: IBCSTheme = DEFAULT_THEME, *, show_py: bool = True,
+                higher_is_better: bool = True) -> str:
+    up, down = theme.variance_colors(higher_is_better)
     py_opacity = "" if show_py else ' style="opacity:.4;"'
     py_note = "PY &mdash; Prev. period" if show_py else "PY &mdash; n/a"
     return f"""
@@ -87,9 +92,9 @@ def legend_html(theme: IBCSTheme = DEFAULT_THEME, *, show_py: bool = True) -> st
         <span class="ibcs-swatch" style="background:{theme.py};"></span>{py_note}
       </span>
       <span class="ibcs-pill">
-        <span class="ibcs-swatch" style="background:{theme.var_pos};"></span>+Delta Variance
+        <span class="ibcs-swatch" style="background:{up};"></span>+Delta Variance
       </span>
       <span class="ibcs-pill">
-        <span class="ibcs-swatch" style="background:{theme.var_neg};"></span>-Delta Variance
+        <span class="ibcs-swatch" style="background:{down};"></span>-Delta Variance
       </span>
     </div>"""
