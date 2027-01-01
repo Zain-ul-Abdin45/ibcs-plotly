@@ -185,7 +185,10 @@ def coerce_types(df: pd.DataFrame) -> pd.DataFrame:
             elif len(v) and v.between(1e12, 4e12).all():
                 out[col] = pd.to_datetime(s, unit="ms")
         elif _is_text(s) and s.notna().any():
-            if s.dropna().astype(str).str.fullmatch(r"-?\d+(\.\d+)?").all():
+            filled = s.dropna()
+            # a sample settles most columns without scanning millions of strings
+            if all(part.astype(str).str.fullmatch(r"-?\d+(\.\d+)?").all()
+                   for part in (filled.head(200), filled)):
                 continue
             dates = _parse_dates(s, notes, col)
             if dates is not None:
@@ -232,9 +235,14 @@ def _role(s: pd.Series, name: str, n_rows: int, n_unique: int) -> str:
     return "dimension"
 
 
+def unique_labels(s: pd.Series) -> pd.Series:
+    """Distinct non-null values as text. Dedupes before converting: far cheaper on long columns."""
+    return pd.Series(s.dropna().unique()).astype(str).drop_duplicates()
+
+
 def aggregate_labels(s: pd.Series) -> list[str]:
     """Labels that are totals or regions mixed into a detail column (e.g. 'World', 'Asia')."""
-    labels = list(s.dropna().astype(str).unique()[:5000])
+    labels = [str(v) for v in unique_labels(s)[:5000]]
     strong = [v for v in labels if v.strip().lower() in _AGG_STRONG]
     regions = [v for v in labels if _AGG_REGION.match(v.strip())]
     return strong + (regions if strong or len(regions) >= 3 else [])
@@ -266,10 +274,13 @@ def _ratio_reason(s: pd.Series, name: str, percent_cols: set[str]) -> str | None
 
 
 def profile_dataframe(
-    df: pd.DataFrame, pii_columns: Iterable[str] = ()
+    df: pd.DataFrame, pii_columns: Iterable[str] = (), *, coerced: bool = False
 ) -> DatasetProfile:
-    """pii_columns: names the operator knows are sensitive, on top of the heuristics."""
-    df = coerce_types(df)
+    """pii_columns: names the operator knows are sensitive, on top of the heuristics.
+
+    coerced: `df` is already the output of `coerce_types`; skip converting it again.
+    """
+    df = df if coerced else coerce_types(df)
     n = len(df)
     forced = {str(c) for c in pii_columns}
     percent_cols = set(df.attrs.get("ibcs_percent_cols", []))
@@ -327,4 +338,5 @@ def with_time_parts(df: pd.DataFrame, col: str) -> pd.DataFrame:
 __all__ = [
     "ROLES", "ColumnProfile", "DatasetProfile", "coerce_types",
     "profile_dataframe", "with_time_parts", "aggregate_labels", "core_date_bounds",
+    "unique_labels",
 ]

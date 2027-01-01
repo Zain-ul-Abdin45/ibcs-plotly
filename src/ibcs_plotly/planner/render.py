@@ -42,8 +42,15 @@ def _validate(p: dict) -> None:
         raise ValueError(f"exclude must be a list of at most {MAX_EXCLUDE} strings")
 
 
-def _prepare(df: pd.DataFrame) -> pd.DataFrame:
-    df = coerce_types(df)
+def _prepare(df: pd.DataFrame, p: dict, coerced: bool) -> pd.DataFrame:
+    """Typed frame holding only the columns the spec uses: a chart needs 2-4 of them."""
+    names = [str(c) for c in df.columns]
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate column names: rename them before planning")
+    need = {p.get(k) for k in ("measure", "category", "panel", "time_col", "period_col")}
+    need |= {n.rsplit("__ibcs_", 1)[0] for n in need if isinstance(n, str) and "__ibcs_" in n}
+    df = df.loc[:, [n in need for n in names]]
+    df = df if coerced else coerce_types(df)
     for c in df.columns:
         if pd.api.types.is_datetime64_any_dtype(df[c]):
             df = with_time_parts(df, c)
@@ -93,8 +100,8 @@ def _agg(df: pd.DataFrame, cat: str, measure: str, how: str) -> pd.Series:
     return _grouped(df, cat, measure, how)
 
 
-def _bucketed(df: pd.DataFrame, tcol: str, grain: str | None, measure: str, how: str):
-    """Rows within the bulk of the dates, with a `_t` bucket per day or month.
+def _bucketed(df: pd.DataFrame, tcol: str, grain: str | None) -> tuple[pd.DataFrame, str]:
+    """(rows within the bulk of the dates, with a `_t` bucket per day or month; the grain).
 
     The grain defaults to day for spans up to 120 days. Stray dates far from the bulk and
     incomplete edge days are dropped, so one panel's axis is not stretched by a few rows.
@@ -103,13 +110,17 @@ def _bucketed(df: pd.DataFrame, tcol: str, grain: str | None, measure: str, how:
     core = df[(df[tcol] >= lo) & (df[tcol] <= hi)]
     grain = grain or ("day" if (core[tcol].max() - core[tcol].min()).days <= 120 else "month")
     if grain == "month":
-        return core.assign(_t=core[tcol].dt.to_period("M").astype(str))
+        return core.assign(_t=core[tcol].dt.to_period("M")), "month"
     core = core.assign(_t=core[tcol].dt.normalize())
     rows = core.groupby("_t").size()
     full = (rows >= 0.1 * rows.median()).to_numpy().nonzero()[0]
     if len(full):
         core = core[core["_t"].between(rows.index[full[0]], rows.index[full[-1]])]
-    return core.assign(_t=core["_t"].dt.strftime("%Y-%m-%d"))
+    return core, "day"
+
+
+def _bucket_labels(index: pd.Index, grain: str) -> list[str]:
+    return list(index.strftime("%Y-%m" if grain == "month" else "%Y-%m-%d"))
 
 
 def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
@@ -161,13 +172,15 @@ def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
 
 
 def render_spec(
-    df: pd.DataFrame, spec: ChartSpec | dict, theme: IBCSTheme = DEFAULT_THEME
+    df: pd.DataFrame, spec: ChartSpec | dict, theme: IBCSTheme = DEFAULT_THEME,
+    *, coerced: bool = False,
 ) -> go.Figure:
+    """coerced: `df` is already the output of `coerce_types`; skip converting it again."""
     if isinstance(spec, dict):
         spec = ChartSpec(**spec)
     p = spec.params
     _validate(p)
-    df = _prepare(df)
+    df = _prepare(df, p, coerced)
     measure, how = p.get("measure"), p.get("agg", "sum")
     drop = set(p.get("exclude", []))
     for col in (p.get("category"), p.get("panel")):
@@ -175,12 +188,11 @@ def render_spec(
             df = df[~df[col].astype(str).isin(drop)]
 
     if spec.kind == "small_multiples":
-        d = _bucketed(df, p["time_col"], p.get("grain"), measure, how)
-        panels = {
-            str(k): (list(_grouped(g, "_t", measure, how).index),
-                     list(_grouped(g, "_t", measure, how).values))
-            for k, g in d.groupby(p["panel"])
-        }
+        d, grain = _bucketed(df, p["time_col"], p.get("grain"))
+        panels = {}
+        for k, g in d.groupby(p["panel"]):
+            s = _grouped(g, "_t", measure, how)
+            panels[str(k)] = (_bucket_labels(s.index, grain), list(s.values))
         return small_multiples(panels, theme=theme)
 
     if spec.kind == "time_series":
