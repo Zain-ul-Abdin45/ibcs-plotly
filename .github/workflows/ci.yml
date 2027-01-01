@@ -14,12 +14,16 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]
+        pins: [""]
+        include:  # the oldest versions pyproject.toml allows; keep the two in step
+          - python-version: "3.10"
+            pins: "plotly==5.18.0 pandas==2.0.0 numpy==1.24.0 mcp==1.23.0 streamlit==1.30.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev,streamlit,mcp]"
+      - run: pip install -e ".[dev,streamlit,mcp]" ${{ matrix.pins }}
       - run: ruff check src examples
       - name: Import every module
         run: python -c "import ibcs_plotly, ibcs_plotly.lint, ibcs_plotly.mcp_server, ibcs_plotly.http_server, ibcs_plotly.streamlit_ext, ibcs_plotly.planner"

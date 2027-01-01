@@ -8,6 +8,8 @@ arithmetic directly.
 
 from __future__ import annotations
 
+from numbers import Integral
+
 import pandas as pd
 
 
@@ -23,7 +25,7 @@ def compare_periods(
         None to mean "no period filter" - previous-period comparison is
         then disabled and previous_df is empty.
     previous: the period value to treat as PY. If omitted and `current` is
-        an int, defaults to current - 1.
+        an integer (including numpy's, as in df["year"].max()), defaults to current - 1.
 
     Returns (df_ac, df_py, previous_label). previous_label is None when
     there is no valid comparison period, in which case df_py is empty and
@@ -34,7 +36,7 @@ def compare_periods(
         return df, empty, None
 
     if previous is None:
-        if isinstance(current, int):
+        if isinstance(current, Integral):
             previous = current - 1
         else:
             empty = df.iloc[0:0]
