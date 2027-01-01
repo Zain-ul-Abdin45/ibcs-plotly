@@ -36,6 +36,8 @@ def _validate(p: dict) -> None:
         raise ValueError(f"window must be between 1 and {MAX_WINDOW}")
     if p.get("grain", "month") not in ("day", "month"):
         raise ValueError("grain must be 'day' or 'month'")
+    if not isinstance(p.get("higher_is_better", True), bool):
+        raise ValueError("higher_is_better must be true or false")
     excl = p.get("exclude", [])
     if not isinstance(excl, list) or len(excl) > MAX_EXCLUDE or \
             not all(isinstance(v, str) for v in excl):
@@ -198,7 +200,7 @@ def render_spec(
     if spec.kind == "time_series":
         return _time_series(df, p, theme)
 
-    cat = p["category"]
+    cat, hib = p["category"], p.get("higher_is_better", True)
     cur = prev = None
     df_ac, df_py = df, df.iloc[0:0]
     if p.get("period_col"):
@@ -215,7 +217,7 @@ def render_spec(
 
     if spec.kind == "grouped_column":
         return grouped_column(ac.values, py.values, [str(i) for i in idx],
-                              show_py=has_py, theme=theme)
+                              show_py=has_py, higher_is_better=hib, theme=theme)
 
     order = ac.sort_values(ascending=False).index
     if spec.kind == "variance_waterfall":
@@ -229,5 +231,6 @@ def render_spec(
         return horizontal_bar([str(i) for i in order], list(ac.values),
                               list(py.values) if has_py else None, show_py=has_py, theme=theme)
     if spec.kind == "variance_waterfall":
-        return variance_waterfall([str(i) for i in order], ac.values, py.values, theme=theme)
+        return variance_waterfall([str(i) for i in order], ac.values, py.values,
+                                  higher_is_better=hib, theme=theme)
     raise ValueError(f"unknown chart kind {spec.kind!r}")

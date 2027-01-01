@@ -56,6 +56,9 @@ jobs:
           assert loss.layout.yaxis.range[0] < -9, "losses must be visible"
           pin = grouped_column([50, 10, 3], [-100, 0, 2], list("abc"))
           assert [a.x for a in pin.layout.annotations] == ["a", "b"], "undefined variance is n/a"
+          cost = build_plan(df.rename(columns={"revenue": "cost"}), "STATS")
+          flags = {c.kind: c.params.get("higher_is_better") for c in cost.charts}
+          assert flags["variance_waterfall"] is False, "a rising cost must be red"
           print("smoke ok:", sorted(kinds))
           PY
       - name: HTTP smoke test (two servers share work, and refuse unknown callers)

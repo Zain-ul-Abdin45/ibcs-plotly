@@ -19,6 +19,7 @@ def grouped_column(
     labels,
     *,
     show_py: bool = True,
+    higher_is_better: bool = True,
     theme: IBCSTheme = DEFAULT_THEME,
     height: int = 320,
 ) -> go.Figure:
@@ -27,6 +28,7 @@ def grouped_column(
     ac, py: sequences of values, same length as labels.
     show_py: when False, only AC is drawn and the variance pin is omitted -
         use this when there is no valid comparison period.
+    higher_is_better: False for costs, churn, defects...: increases are drawn red.
 
     Where PY is zero, negative or missing a percentage is undefined: the pin reads "n/a".
     """
@@ -53,7 +55,8 @@ def grouped_column(
     ), row=1, col=1)
 
     if show_py:
-        colors = [theme.var_pos if v >= 0 else theme.var_neg for v in var_pct]
+        up, down = theme.variance_colors(higher_is_better)
+        colors = [up if v > 0 else down if v < 0 else theme.var_pos for v in var_pct]
         fig.add_trace(go.Bar(
             x=list(labels), y=var_pct, name="Delta vs PY %",
             marker_color=colors, width=0.12,
@@ -126,11 +129,16 @@ def variance_waterfall(
     ac,
     py,
     *,
+    higher_is_better: bool = True,
     theme: IBCSTheme = DEFAULT_THEME,
     height: int = 300,
     total_label: str = "Net Delta",
 ) -> go.Figure:
-    """Waterfall of AC-PY variance per category, with a total bar."""
+    """Waterfall of AC-PY variance per category, with a total bar.
+
+    higher_is_better: False for costs, churn, defects...: increases are drawn red.
+    """
+    up, down = theme.variance_colors(higher_is_better)
     variances = [float(a) - float(p) for a, p in zip(ac, py)]
     x_labels = list(labels) + [total_label]
     y_vals = variances + [sum(variances)]
@@ -139,8 +147,8 @@ def variance_waterfall(
         x=x_labels, y=y_vals,
         measure=["relative"] * len(variances) + ["total"],
         connector=dict(line=dict(color=theme.border, width=0.5, dash="dot")),
-        increasing=dict(marker_color=theme.var_pos),
-        decreasing=dict(marker_color=theme.var_neg),
+        increasing=dict(marker_color=up),
+        decreasing=dict(marker_color=down),
         totals=dict(marker_color=theme.ac),
         text=[_signed(v) for v in variances] + [_signed(sum(variances))],
         textposition="outside", textfont=dict(size=11),

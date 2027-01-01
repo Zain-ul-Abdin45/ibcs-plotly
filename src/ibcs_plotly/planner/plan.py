@@ -123,6 +123,23 @@ def _time_grain(col: pd.Series) -> tuple[str, int, int]:
 _CODE_LABEL_NAME = re.compile(r"(iso|code|abbr|abbrev|short_?name)", re.I)
 
 
+_COST_WORDS = {
+    "cost", "costs", "cogs", "opex", "expense", "expenses", "expenditure", "spend", "spending",
+    "churn", "attrition", "complaint", "complaints", "defect", "defects", "error", "errors",
+    "delay", "delays", "downtime", "outage", "outages", "incident", "incidents", "refund",
+    "refunds", "loss", "losses", "waste", "scrap", "debt", "overdue", "absence", "absenteeism",
+    "cancellation", "cancellations", "emission", "emissions", "deaths"}
+_GOOD_WORDS = {  # "cost_savings", "return_on_ad_spend", "losses_prevented": higher is better
+    "saving", "savings", "saved", "avoided", "prevented", "recovered", "reduction", "reduced",
+    "profit", "margin", "return", "roi", "roas"}
+
+
+def _named_like_cost(name: str) -> bool:
+    """True when the measure's name says an increase is bad news."""
+    words = {w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", name)}
+    return bool(words & _COST_WORDS) and not words & _GOOD_WORDS
+
+
 def _note_key(note: str) -> str:
     return re.sub(r"[\d.]+% missing", "N% missing", note)
 
@@ -256,6 +273,17 @@ def build_plan(
         warnings.append(
             f"'{ml}' looks like a ratio/rate: charts average it. For a weighted rate, "
             "compute numerator / denominator per group instead.")
+    polarity: dict = {}  # added to the specs of charts that color variance
+    if _named_like_cost(m):
+        if reveal and measure.mean is not None and measure.mean < 0:
+            warnings.append(
+                f"'{ml}' is named like a cost but is mostly negative: read as costs booked with a "
+                "minus sign, so an increase stays green. Otherwise set higher_is_better to false.")
+        else:
+            polarity = {"higher_is_better": False}
+            warnings.append(
+                f"'{ml}' is named like a cost: increases are red and decreases green. "
+                "If more is good, set higher_is_better to true in the chart spec.")
     period_notes: list[str] = []
     period = _pick_period(profile, df, period_notes)
     if reveal:
@@ -319,7 +347,8 @@ def build_plan(
             charts.append(ChartSpec(
                 "grouped_column", f"{ml}: AC vs PY by {cat_label}",
                 dict(measure=m, period_col=pcol, category=cat, current=cur, previous=prev,
-                     agg=agg, **({"exclude": agg_dims[cat]} if cat in agg_dims else {})),
+                     agg=agg, **polarity,
+                     **({"exclude": agg_dims[cat]} if cat in agg_dims else {})),
                 "Two periods are present, so IBCS AC/PY columns with a variance pin apply. "
                 "If AC is a part-period, PY is cut to the same dates (like-for-like).",
             ))
@@ -347,7 +376,7 @@ def build_plan(
             charts.append(ChartSpec(
                 "variance_waterfall", f"{ml} variance AC-PY by {d.name}",
                 dict(measure=m, category=d.name, period_col=period[0], current=cur,
-                     previous=prev, agg=agg, top_n=MAX_BAR_CATEGORIES,
+                     previous=prev, agg=agg, top_n=MAX_BAR_CATEGORIES, **polarity,
                      **({"exclude": agg_dims[d.name]} if d.name in agg_dims else {})),
                 "Shows which categories drive the net change.",
                 "needs_work" if wf_issues else "ready", wf_issues,
