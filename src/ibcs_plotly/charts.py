@@ -215,6 +215,75 @@ def small_multiples(
     return fig
 
 
+def forecast_line(
+    labels,
+    ac,
+    ahead,
+    values,
+    low,
+    high,
+    *,
+    theme: IBCSTheme = DEFAULT_THEME,
+    height: int = 320,
+) -> go.Figure:
+    """Actuals as a solid line, then the forecast dashed inside its range.
+
+    labels, ac: the history. ahead, values, low, high: the forecast periods.
+    """
+    labels, ac, ahead = list(labels), list(ac), list(ahead)
+    # start at the last actual so the line and the band have no gap
+    x = labels[-1:] + ahead
+    v, lo, hi = (ac[-1:] + list(s) for s in (values, low, high))
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=x, y=hi, mode="lines", line=dict(width=0), showlegend=False,
+                             hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=x, y=lo, mode="lines", line=dict(width=0), fill="tonexty",
+                             fillcolor="rgba(180,178,169,0.35)", name="Range"))
+    fig.add_trace(go.Scatter(x=x, y=v, mode="lines", name="FC",
+                             line=dict(color=theme.ac, width=2, dash="dash")))
+    fig.add_trace(go.Scatter(x=labels, y=ac, mode="lines", name="AC",
+                             line=dict(color=theme.ac, width=2.5)))
+    fig.update_layout(
+        **theme.plotly_layout(), height=height,
+        # the band is drawn first, and would otherwise put the future at the left
+        xaxis=dict(type="category", nticks=12, categoryorder="array",
+                   categoryarray=labels + ahead),
+        yaxis=dict(gridcolor=theme.border, rangemode="tozero"),
+    )
+    return fig
+
+
+def outlook_column(
+    labels,
+    ac,
+    fc,
+    reference_values=None,
+    *,
+    reference: str = "PL",
+    higher_is_better: bool = True,
+    theme: IBCSTheme = DEFAULT_THEME,
+    height: int = 320,
+) -> go.Figure:
+    """A full year: actual columns so far, hatched forecast for the rest, against plan or PY.
+
+    ac, fc: one value per label, None where the other one applies.
+    """
+    def num(v):
+        return np.array([np.nan if x is None else x for x in v], dtype=float)
+
+    ac, fc = num(ac), num(fc)
+    show = reference_values is not None
+    ref = num(reference_values) if show else np.full(len(ac), np.nan)
+    fig = grouped_column(np.where(np.isnan(ac), fc, ac), ref, labels, show_py=show,
+                         higher_is_better=higher_is_better, reference=reference, theme=theme,
+                         height=height)
+    bars = next(t for t in fig.data if t.name == "AC")
+    bars.y = ac
+    fig.add_trace(go.Bar(x=list(labels), y=fc, name="FC", width=bars.width,
+                         marker=theme.reference_marker("FC")), row=1, col=1)
+    return fig
+
+
 def line_comparison(
     labels,
     ac,

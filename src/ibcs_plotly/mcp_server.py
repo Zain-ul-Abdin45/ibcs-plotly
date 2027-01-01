@@ -47,6 +47,7 @@ from .planner import (
     build_plan,
     clamp_tier,
     expose,
+    insights,
     llm_context,
     render_spec,
 )
@@ -237,6 +238,11 @@ class Session:
         return llm_context(df, self._tier(tier), goal, allow_pii=self.allow_pii,
                            min_group=self.min_group, profile=meta.profile, coerced=True)
 
+    def analyze(self, name: str, goal: str | None = None) -> dict:
+        df, meta = self._get(name)
+        return insights(df, min(self.max_tier, Tier.STATS), goal, min_group=self.min_group,
+                        profile=meta.profile, coerced=True)
+
     def check(self, name: str, spec: dict) -> list[dict]:
         fig = render_spec(self._get(name)[0], self._spec(spec), coerced=True)
         findings = [f.to_dict() for f in check_figure(fig)]
@@ -372,6 +378,14 @@ def build_server(session: Session, max_concurrency: int | None = None, **server_
     def llm_context_bundle(name: str, tier: str = "SCHEMA", goal: str | None = None) -> dict:
         """One bundle (instructions + data view + plan + spec schema) at an exposure tier."""
         return session.context(name, tier, goal)
+
+    @mcp.tool()
+    @tool
+    def analyze_dataset(name: str, goal: str | None = None) -> dict:
+        """Tested findings in plain language: trend, unusual periods, what drove the change
+        against last year, plan or forecast, and a forecast with a range. Needs the operator's
+        ceiling to be STATS or higher. Report the caveats and the skipped questions too."""
+        return session.analyze(name, goal)
 
     @mcp.tool()
     @tool
