@@ -20,6 +20,7 @@ from .profile import (
     aggregate_labels,
     coerce_types,
     core_date_bounds,
+    level_by_name,
     profile_dataframe,
     unique_labels,
 )
@@ -32,6 +33,7 @@ from .scenario import (
     find_scenario_measures,
     labels_for,
     period_keys,
+    regular_snapshots,
     version_column,
 )
 
@@ -391,6 +393,30 @@ def build_plan(
     # guess (0..1 range, "%" text) counts as data and is only applied from STATS up.
     is_ratio = measure.ratio == "name" or (measure.ratio is not None and reveal)
     agg = "count" if m == "*" else ("mean" if is_ratio else "sum")
+    if agg == "sum" and level_by_name(m):
+        groups = [d.name for d in dims[:1]] + [
+            c.name for c in profile.by_role("id") if c.n_unique <= 0.5 * profile.n_rows]
+        if not time_cols:
+            if any(PERIOD_PART.match(d.name) for d in dims):
+                agg = "mean"
+                warnings.append(
+                    f"'{ml}' is a level (like headcount or a balance), which must not be added up "
+                    "over months. Without a date column charts average it per row: add a date for "
+                    "closing values.")
+        elif reveal and not regular_snapshots(df, {"time_col": time_cols[0].name, "measure": m},
+                                              groups):
+            agg = "mean"
+            warnings.append(
+                f"'{ml}' is a level (like headcount or a balance), but not every group reports on "
+                "the same dates, so there is no common closing date: charts average it per row.")
+        else:
+            agg = "closing"
+            warnings.append(
+                f"'{ml}' is a level (like headcount or a balance): it is added up across groups "
+                "but not over time. Each period shows its last date. If it is a flow, set agg to "
+                "sum in the chart spec.")
+    level = {"time_col": time_cols[0].name} if agg == "closing" else {}
+    adds_up = not is_ratio and not (level or agg == "mean")  # over time
     if is_ratio and reveal:
         warnings.append(
             f"'{ml}' looks like a ratio, price or reading: charts average it. If it "
@@ -456,8 +482,9 @@ def build_plan(
                         enough,
                         "" if enough else f"only {n_months} months / {span} days of data"
                         if reveal else "needs enough history; verify at STATS"),
-            Calculation("ytd", f"{ml} year-to-date", "cumsum within year", [m, t], not is_ratio,
-                        "cumulating a ratio is meaningless" if is_ratio else ""),
+            Calculation("ytd", f"{ml} year-to-date", "cumsum within year", [m, t], adds_up,
+                        "" if adds_up else f"cumulating a {'level' if level else 'ratio'} is "
+                        "meaningless"),
         ]
 
     # 1. AC vs PY columns over time / category
@@ -469,7 +496,7 @@ def build_plan(
             charts.append(ChartSpec(
                 "grouped_column", f"{ml}: AC vs PY by {cat_label}",
                 dict(measure=m, period_col=pcol, category=cat, current=cur, previous=prev,
-                     agg=agg, **polarity,
+                     agg=agg, **level, **polarity,
                      **({"exclude": agg_dims[cat]} if cat in agg_dims else {})),
                 "Two periods are present, so IBCS AC/PY columns with a variance pin apply. "
                 "If AC is a part-period, PY is cut to the same dates (like-for-like).",
@@ -482,7 +509,7 @@ def build_plan(
             issues.append(
                 f"{d.n_unique} categories: cap at top {MAX_BAR_CATEGORIES} + 'Other'"
                 if reveal else f"many categories: cap at top {MAX_BAR_CATEGORIES} + 'Other'")
-        params = dict(measure=m, category=d.name, agg=agg, top_n=MAX_BAR_CATEGORIES)
+        params = dict(measure=m, category=d.name, agg=agg, top_n=MAX_BAR_CATEGORIES, **level)
         if d.name in agg_dims:
             params["exclude"] = agg_dims[d.name]
         if period:
@@ -498,7 +525,8 @@ def build_plan(
             charts.append(ChartSpec(
                 "variance_waterfall", f"{ml} variance AC-PY by {d.name}",
                 dict(measure=m, category=d.name, period_col=period[0], current=cur,
-                     previous=prev, agg=agg, top_n=MAX_BAR_CATEGORIES, **polarity,
+                     previous=prev, agg=agg, top_n=MAX_BAR_CATEGORIES, **level,
+                     **polarity,
                      **({"exclude": agg_dims[d.name]} if d.name in agg_dims else {})),
                 "Shows which categories drive the net change.",
                 "needs_work" if wf_issues else "ready", wf_issues,
@@ -525,7 +553,7 @@ def build_plan(
         charts.append(ChartSpec(
             "time_series", f"{ml} {label}", dict(base, calc="trend"),
             f"{unit.title()}ly trend; AC against PY when two years exist."))
-        if not is_ratio:
+        if adds_up:
             charts.append(ChartSpec(
                 "time_series", f"{ml} year-to-date", dict(base, calc="ytd"),
                 "Cumulative total within each year, AC against PY."))
@@ -597,7 +625,7 @@ def _py(v):
 
 def _finish(profile, tier, calcs, charts, warnings) -> Plan:
     steps = [
-        "Confirm the chosen measure and aggregation (sum/mean) with the business owner.",
+        "Confirm the chosen measure and aggregation (sum/mean/closing) with the business owner.",
         "Resolve every chart with status 'needs_work' (see issues).",
         "Render ready specs with ibcs_plotly.planner.render_spec(df, spec) and review.",
         "Wire the figures into the host app (Streamlit, Dash, Jupyter, or a web API).",

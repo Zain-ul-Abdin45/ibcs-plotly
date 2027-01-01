@@ -281,6 +281,30 @@ def _pii_by_value(s: pd.Series) -> bool:
     return bool(len(sample)) and sample.map(lambda v: bool(_PII_VALUE.search(v))).mean() >= 0.2
 
 
+# levels at a point in time: they add up across teams, but not across months
+_LEVELS = frozenset(
+    "headcount fte ftes employees staff inventory inventories stock stocks balance balances "
+    "backlog outstanding population pop subscribers members receivables payables debt assets "
+    "liabilities equity aum arr wip pipeline vacancies positions cumulative".split())
+_LEVEL_IF_COUNTED = frozenset("employee member subscriber staff".split())
+_ACTIVE_OF = frozenset("users user customers customer accounts account contracts licenses".split())
+# what happened to a level during the month does add up
+_FLOWS = frozenset(
+    "new change changes changed delta added adds removed hired hires hire left leavers leaver "
+    "joiners joiner lost gained sold received issued shipped purchased bought cost costs "
+    "expense expenses sales revenue paid payment payments turnover churned growth movement "
+    "movements adjustment adjustments spend hours training write writeoff".split())
+
+
+def level_by_name(name: str) -> bool:
+    """Headcount, stock, balances: summing them over time counts the same thing again."""
+    words = {w.lower() for w in _WORDS.findall(name)}
+    if _averaged_by_name(name) or words & _FLOWS:
+        return False
+    return bool(words & _LEVELS or (words & _LEVEL_IF_COUNTED and words & _TOTAL_WORDS)
+                or ("active" in words and words & _ACTIVE_OF) or {"on", "hand"} <= words)
+
+
 def _averaged_by_name(name: str) -> bool:
     words = {w.lower() for w in _WORDS.findall(name)}
     if words & _RATIO_WORDS:
@@ -371,5 +395,5 @@ def with_time_parts(df: pd.DataFrame, col: str) -> pd.DataFrame:
 __all__ = [
     "ROLES", "ColumnProfile", "DatasetProfile", "coerce_types",
     "profile_dataframe", "with_time_parts", "aggregate_labels", "core_date_bounds",
-    "unique_labels",
+    "unique_labels", "level_by_name",
 ]

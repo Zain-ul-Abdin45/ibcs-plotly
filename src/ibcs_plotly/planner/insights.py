@@ -16,7 +16,7 @@ from .. import stats
 from .exposure import MIN_GROUP, Tier, _clip
 from .plan import Plan, build_plan
 from .profile import DatasetProfile, coerce_types, core_date_bounds, profile_dataframe
-from .scenario import PERIOD_PART, actual_rows, labels_for, reference_rows
+from .scenario import PERIOD_PART, actual_rows, closing_rows, labels_for, reference_rows
 
 MIN_MONTHS = 24
 MIN_DAYS = 42
@@ -42,6 +42,7 @@ class Periods:
 
 
 def _aggregate(df, key, measure, agg):
+    agg = "sum" if agg == "closing" else agg  # the caller kept only the closing rows
     g = df.groupby(key)
     return (g.size() if measure == "*" else g[measure].agg(agg)).astype(float), g.size()
 
@@ -61,7 +62,9 @@ def period_series(df: pd.DataFrame, time_col: str, measure: str, agg: str,
     days = df[time_col].dt.normalize()
 
     key = df[time_col].dt.to_period("M")
-    values, rows = _aggregate(df, key, measure, agg)
+    at = {"agg": agg, "time_col": time_col, "measure": measure}
+    at_close = closing_rows(df, at, key)
+    values, rows = _aggregate(at_close, at_close[time_col].dt.to_period("M"), measure, agg)
     is_daily = days.nunique() > 2 * len(values)
     if is_daily:  # daily data: a month cut short is not a low month
         if last.day < last.days_in_month - 3:
@@ -219,7 +222,7 @@ def outlook_data(df: pd.DataFrame, p: dict, simulate: bool = True) -> Outlook:
     Uses the data's own forecast where it covers every remaining month, else a statistical one.
     """
     if p.get("agg", "sum") not in ("sum", "count"):
-        raise stats.NotEnoughData("averages do not add up to a full-year total")
+        raise stats.NotEnoughData("averages and levels do not add up to a full-year total")
     p = {"agg": "sum", **p}
     if p.get("exclude"):
         df = df[~df[p["category"]].astype(str).isin(set(p["exclude"]))]
@@ -415,7 +418,7 @@ def _rates(df: pd.DataFrame, profile: DatasetProfile, min_rows: int) -> list[dic
 def _drivers(df, params: dict, label: str, min_rows: int) -> dict:
     from .render import comparison
 
-    if params["agg"] not in ("sum", "count"):
+    if params["agg"] not in ("sum", "count", "closing"):
         raise stats.NotEnoughData("averages do not add up, so a total change has no drivers")
     ac, ref, name = comparison(df, params)
     cat, m = params["category"], params["measure"]
@@ -428,6 +431,10 @@ def _drivers(df, params: dict, label: str, min_rows: int) -> dict:
         if both != set(ac[t].dt.month) | set(ref[t].dt.month):
             ac, ref = ac[ac[t].dt.month.isin(both)], ref[ref[t].dt.month.isin(both)]
             months = f", over the {len(both)} months both have"
+    if params["agg"] == "closing" and len(ac) and len(ref):
+        ac, ref = closing_rows(ac, params), closing_rows(ref, params)
+        t = params.get("time_col") or t
+        months = f", at the end of {ac[t].max():%Y-%m}"
     (a, na), (b, nb) = (_aggregate(x, cat, m, params["agg"]) for x in (ac, ref))
     table = stats.drivers(a, b)
     counts = pd.DataFrame({"a": na, "b": nb}).reindex(table.index).fillna(0)
@@ -459,6 +466,7 @@ def _consistency(df, params: dict, label: str) -> dict:
     from .render import comparison
 
     ac, ref, name = comparison(df, params)
+    ac, ref = (closing_rows(x, params, params["category"]) for x in (ac, ref))
     a, b = (_aggregate(x, params["category"], params["measure"], params["agg"])[0]
             for x in (ac, ref))
     both = a.index.intersection(b.index)
@@ -524,9 +532,9 @@ def insights(
         attempt("outlook", _outlook, df, look, label, min_rows)
     if measure != "*":
         attempt("typical_value", _typical, actual, measure, label, min_rows)
-        if agg == "sum":
-            attempt("concentration", _concentration, actual, profile, measure, label, dims,
-                    min_rows)
+        if agg in ("sum", "closing"):
+            attempt("concentration", _concentration, closing_rows(actual, first), profile,
+                    measure, label, dims, min_rows)
     attempt("rate", _rates, actual, profile, min_rows)
 
     timed = next((c.params for c in plan.charts if c.kind == "time_series"), None)
