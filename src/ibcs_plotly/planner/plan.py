@@ -22,6 +22,14 @@ from .profile import (
     profile_dataframe,
     unique_labels,
 )
+from .scenario import (
+    actual_rows,
+    comparison_frames,
+    find_scenario_column,
+    find_scenario_measures,
+    labels_for,
+    period_keys,
+)
 
 MAX_BAR_CATEGORIES = 30
 MAX_PANELS = 12
@@ -196,6 +204,69 @@ def _pick_period(profile: DatasetProfile, df: pd.DataFrame, notes: list[str]):
     return None
 
 
+_REFERENCE_NAME = {"PL": "plan/budget", "FC": "forecast", "PY": "previous year"}
+
+
+def _scenario_charts(df, profile, m, ml, agg, dims, params, refs, polarity, excludes, reveal,
+                     warnings) -> list[ChartSpec]:
+    """AC against plan, forecast (or a PY scenario): by period, and the drivers by dimension.
+
+    params: how to find the actuals; refs: {symbol: extra params that find the reference}.
+    """
+    t = params.get("time_col")
+    keys = period_keys(profile, t)
+    years = [c.name for c in profile.by_role("period")]
+    pcol = f"{t}__ibcs_year" if t else (years[0] if years else None)
+    part = next((k for k in keys if k != t and k not in years), None)
+    cat = f"{t}__ibcs_month" if t else part
+    drivers = [d for d in dims if d.name not in keys]
+    out = []
+    for sym, extra in refs.items():
+        base = {**params, "measure": m, "agg": agg, "reference": sym, **extra, **polarity,
+                **({"match_on": keys} if keys else {}),
+                **({"period_col": pcol, "current": "latest"} if pcol else {})}
+        probe = df if not t else df.assign(**{pcol: df[t].dt.year})
+        try:
+            ac, ref = comparison_frames(probe, base)
+        except ValueError:
+            warnings.append(f"No period has both actuals and {_REFERENCE_NAME[sym]} values: "
+                            f"AC vs {sym} charts skipped.")
+            continue
+        issues = []
+        if t and reveal:
+            everything = actual_rows(probe, base)
+            everything = everything[everything[pcol] == ac[pcol].iloc[0]]
+            months, used = (x[t].dt.to_period("M") for x in (everything, ac))
+            if used.nunique() < 0.5 * months.nunique():
+                issues.append(f"{_REFERENCE_NAME[sym]} exists for {used.nunique()} of "
+                              f"{months.nunique()} months: if it is quarterly or yearly, spread it "
+                              "over the months first")
+            last = ac[t].max()
+            daily = ac[t].dt.normalize().nunique() > 2 * used.nunique()
+            if daily and last.day < last.days_in_month - 3 \
+                    and ref[t].dt.normalize().nunique() <= 2 * used.nunique():
+                warnings.append(
+                    f"Actuals stop on {last.date()}, but the {_REFERENCE_NAME[sym]} covers that "
+                    f"whole month: the last month of AC vs {sym} is not like-for-like.")
+        status = "needs_work" if issues else "ready"
+        fair = f"Only periods with both actuals and {_REFERENCE_NAME[sym]} are compared."
+        if cat or drivers:
+            by = cat or drivers[0].name
+            out.append(ChartSpec(
+                "grouped_column", f"{ml}: AC vs {sym} by {by.split('__ibcs_')[-1]}",
+                {**base, "category": by, **({"exclude": excludes[by]} if by in excludes else {})},
+                fair, status, list(issues)))
+        if drivers:
+            d = drivers[0].name
+            out.append(ChartSpec(
+                "variance_waterfall", f"{ml} variance AC-{sym} by {d}",
+                {**base, "category": d, "top_n": MAX_BAR_CATEGORIES,
+                 **({"exclude": excludes[d]} if d in excludes else {})},
+                f"Shows what drives the gap to {_REFERENCE_NAME[sym]}. {fair}",
+                status, list(issues)))
+    return out
+
+
 def build_plan(
     df: pd.DataFrame,
     tier: Tier | str = Tier.SCHEMA,
@@ -263,6 +334,37 @@ def build_plan(
         warnings.append("No numeric measure found: nothing to chart as a business metric.")
         return _finish(profile, tier, calcs, charts, warnings)
 
+    time_cols = _time_cols(profile)
+    scenario_col = find_scenario_column(profile, df)
+    refs: dict[str, dict] = {}
+    actuals: dict = {}  # params that keep plan and forecast values out of every chart
+    if scenario_col:
+        dims = [d for d in dims if d.name != scenario_col]
+        actuals = {"scenario_col": scenario_col, "scenario": "AC"}
+        refs = {s: {} for s in ("PL", "FC", "PY") if labels_for(df[scenario_col], s)}
+        warnings.append(f"'{scenario_col}' separates actuals from plan or forecast rows: charts "
+                        "use the actual rows, and compare the others with them.")
+        if not refs:
+            warnings.append(f"The plan or forecast label in '{scenario_col}' is not a standard one "
+                            "(several versions?): to compare, set reference to PL or FC and "
+                            "reference_scenario to the label.")
+    elif measure.name != "*":
+        actual, found = find_scenario_measures(profile, measure.name)
+        if found:
+            measure = profile.get(actual)
+            actuals = {"scenario": "AC"}
+            refs = {s: {"reference_measure": c} for s, c in found.items()}
+            warnings.append(f"'{actual}' is read as actuals, compared with "
+                            + ", ".join(f"'{c}' ({s})" for s, c in found.items()) + ".")
+    if actuals and time_cols:
+        actuals["time_col"] = time_cols[0].name
+    everything = df
+    if actuals:
+        df = actual_rows(df, {**actuals, "measure": measure.name})
+        if df.empty:
+            warnings.append("No actual values yet: nothing to compare with the plan or forecast.")
+            df, actuals, refs = everything, {}, {}
+
     m = measure.name
     ml = "rows" if m == "*" else m
     # Ratios/rates must be averaged, never summed. The name is public; a value-based
@@ -318,7 +420,6 @@ def build_plan(
         calcs.append(Calculation("delta", f"Variance {ml} AC-PY", "needs two periods", [m], False,
                                  "no year/date column with at least 2 distinct years"))
 
-    time_cols = _time_cols(profile)
     if time_cols:
         t = time_cols[0].name
         grain, span, n_months = _time_grain(df[t].dropna())
@@ -412,6 +513,20 @@ def build_plan(
                 "time_series", f"{ml} {win}-{unit if reveal else 'period'} rolling",
                 dict(base, calc="rolling", window=win),
                 f"Smooths noise; the raw {unit}ly series is shown behind it."))
+
+    if actuals:
+        for c in charts:
+            c.params = {**actuals, **c.params}
+    if period:
+        refs.pop("PY", None)  # the dates already give a previous year
+    if refs and m != "*":
+        compared = _scenario_charts(everything, profile, m, ml, agg, dims, actuals, refs,
+                                    polarity, agg_dims, reveal, warnings)
+        charts = compared + charts
+        for sym in dict.fromkeys(c.params["reference"] for c in compared):
+            calcs.append(Calculation(
+                f"delta_{sym.lower()}", f"Variance {ml} AC-{sym}", f"{agg}(AC) - {agg}({sym})",
+                [m], True, "over the periods that have both"))
 
     if not charts:
         warnings.append("No IBCS chart fits: need a dimension or two comparable periods.")

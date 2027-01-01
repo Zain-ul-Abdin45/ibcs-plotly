@@ -9,7 +9,7 @@ import html
 
 import numpy as np
 
-from .theme import DEFAULT_THEME, IBCSTheme
+from .theme import DEFAULT_THEME, REFERENCES, IBCSTheme
 
 
 def base_css(theme: IBCSTheme = DEFAULT_THEME) -> str:
@@ -52,14 +52,16 @@ def kpi_card(
     suffix: str = "",
     na_reason: str = "N/A",
     higher_is_better: bool = True,
+    reference: str = "PY",
 ) -> str:
     """Returns an HTML snippet - pass to st.markdown(..., unsafe_allow_html=True).
 
     label, value, suffix and na_reason are HTML-escaped, so data-derived text is safe.
     higher_is_better: False for costs, churn, defects...: an increase is shown in red.
+    reference: what delta_pct compares with: "PY", "PL" (plan/budget) or "FC" (forecast).
     """
-    label, value, suffix, na_reason = (
-        html.escape(str(s)) for s in (label, value, suffix, na_reason)
+    label, value, suffix, na_reason, reference = (
+        html.escape(str(s)) for s in (label, value, suffix, na_reason, reference)
     )
     if delta_pct is None:
         delta_html = f'<div class="ibcs-kpi-delta-na">{na_reason}</div>'
@@ -67,9 +69,9 @@ def kpi_card(
         good = delta_pct >= 0 if higher_is_better else delta_pct <= 0
         cls = "ibcs-kpi-delta-pos" if good else "ibcs-kpi-delta-neg"
         arrow = "↑" if delta_pct >= 0 else "↓"
-        delta_html = f'<div class="{cls}">{arrow} {abs(delta_pct):.1f}% vs PY</div>'
+        delta_html = f'<div class="{cls}">{arrow} {abs(delta_pct):.1f}% vs {reference}</div>'
     else:
-        delta_html = '<div class="ibcs-kpi-delta-na">No PY data</div>'
+        delta_html = f'<div class="ibcs-kpi-delta-na">No {reference} data</div>'
     return f"""
     <div class="ibcs-kpi-card">
       <div class="ibcs-kpi-label">{label}</div>
@@ -79,17 +81,23 @@ def kpi_card(
 
 
 def legend_html(theme: IBCSTheme = DEFAULT_THEME, *, show_py: bool = True,
-                higher_is_better: bool = True) -> str:
+                higher_is_better: bool = True, reference: str = "PY") -> str:
     up, down = theme.variance_colors(higher_is_better)
     py_opacity = "" if show_py else ' style="opacity:.4;"'
-    py_note = "PY &mdash; Prev. period" if show_py else "PY &mdash; n/a"
+    py_note = f"{reference} &mdash; {REFERENCES[reference] if show_py else 'n/a'}"
+    swatch = {  # same notation as the bars
+        "PY": f"background:{theme.py};",
+        "PL": f"background:{theme.bg_card};border:1.5px solid {theme.ac};",
+        "FC": f"border:1.5px solid {theme.ac};background:repeating-linear-gradient(135deg,"
+              f"{theme.ac} 0 1px,{theme.bg_card} 1px 4px);",
+    }[reference]
     return f"""
     <div style="display:flex;flex-wrap:wrap;gap:0;margin-bottom:14px;">
       <span class="ibcs-pill">
         <span class="ibcs-swatch" style="background:{theme.ac};"></span>AC &mdash; Actual
       </span>
       <span class="ibcs-pill"{py_opacity}>
-        <span class="ibcs-swatch" style="background:{theme.py};"></span>{py_note}
+        <span class="ibcs-swatch" style="{swatch}"></span>{py_note}
       </span>
       <span class="ibcs-pill">
         <span class="ibcs-swatch" style="background:{up};"></span>+Delta Variance

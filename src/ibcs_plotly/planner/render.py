@@ -13,9 +13,10 @@ from ..charts import (
     variance_waterfall,
 )
 from ..compare import compare_periods
-from ..theme import DEFAULT_THEME, IBCSTheme
+from ..theme import DEFAULT_THEME, REFERENCES, IBCSTheme
 from .plan import ChartSpec
 from .profile import coerce_types, core_date_bounds, with_time_parts
+from .scenario import actual_rows, comparison_frames
 
 ALLOWED_AGGS = ("sum", "mean", "median", "min", "max", "count", "nunique")
 ALLOWED_CALCS = ("trend", "ytd", "rolling")
@@ -38,6 +39,11 @@ def _validate(p: dict) -> None:
         raise ValueError("grain must be 'day' or 'month'")
     if not isinstance(p.get("higher_is_better", True), bool):
         raise ValueError("higher_is_better must be true or false")
+    if p.get("reference", "PY") not in REFERENCES:
+        raise ValueError(f"reference must be one of {list(REFERENCES)}")
+    keys = p.get("match_on", [])
+    if not isinstance(keys, list) or len(keys) > 10 or not all(isinstance(k, str) for k in keys):
+        raise ValueError("match_on must be a list of at most 10 column names")
     excl = p.get("exclude", [])
     if not isinstance(excl, list) or len(excl) > MAX_EXCLUDE or \
             not all(isinstance(v, str) for v in excl):
@@ -49,7 +55,9 @@ def _prepare(df: pd.DataFrame, p: dict, coerced: bool) -> pd.DataFrame:
     names = [str(c) for c in df.columns]
     if len(set(names)) != len(names):
         raise ValueError("duplicate column names: rename them before planning")
-    need = {p.get(k) for k in ("measure", "category", "panel", "time_col", "period_col")}
+    need = {p.get(k) for k in ("measure", "category", "panel", "time_col", "period_col",
+                                "scenario_col", "reference_measure")}
+    need |= set(p.get("match_on", []))
     need |= {n.rsplit("__ibcs_", 1)[0] for n in need if isinstance(n, str) and "__ibcs_" in n}
     df = df.loc[:, [n in need for n in names]]
     df = df if coerced else coerce_types(df)
@@ -189,6 +197,12 @@ def render_spec(
         if drop and col in df.columns:
             df = df[~df[col].astype(str).isin(drop)]
 
+    compares = "reference" in p  # AC against plan, forecast or a PY scenario
+    if compares and spec.kind in ("small_multiples", "time_series"):
+        raise ValueError(f"{spec.kind} does not support 'reference'")
+    if not compares and ("scenario" in p or "scenario_col" in p):
+        df = actual_rows(df, p)
+
     if spec.kind == "small_multiples":
         d, grain = _bucketed(df, p["time_col"], p.get("grain"))
         panels = {}
@@ -203,7 +217,9 @@ def render_spec(
     cat, hib = p["category"], p.get("higher_is_better", True)
     cur = prev = None
     df_ac, df_py = df, df.iloc[0:0]
-    if p.get("period_col"):
+    if compares:
+        df_ac, df_py = comparison_frames(df, p)
+    elif p.get("period_col"):
         cur, prev = _resolve(df, p["period_col"], p.get("current"), p.get("previous"))
         df_ac, df_py, prev = compare_periods(df, p["period_col"], cur, prev)
         if p.get("like_for_like", True):
@@ -214,10 +230,11 @@ def render_spec(
     idx = _chronological(ac.index.union(py.index) if len(py) else ac.index)
     ac, py = ac.reindex(idx).fillna(0), py.reindex(idx).fillna(0)
     has_py = len(df_py) > 0
+    ref = p.get("reference", "PY")
 
     if spec.kind == "grouped_column":
         return grouped_column(ac.values, py.values, [str(i) for i in idx],
-                              show_py=has_py, higher_is_better=hib, theme=theme)
+                              show_py=has_py, higher_is_better=hib, reference=ref, theme=theme)
 
     order = ac.sort_values(ascending=False).index
     if spec.kind == "variance_waterfall":
@@ -229,7 +246,8 @@ def render_spec(
 
     if spec.kind == "horizontal_bar":
         return horizontal_bar([str(i) for i in order], list(ac.values),
-                              list(py.values) if has_py else None, show_py=has_py, theme=theme)
+                              list(py.values) if has_py else None, show_py=has_py,
+                              reference=ref, theme=theme)
     if spec.kind == "variance_waterfall":
         return variance_waterfall([str(i) for i in order], ac.values, py.values,
                                   higher_is_better=hib, theme=theme)

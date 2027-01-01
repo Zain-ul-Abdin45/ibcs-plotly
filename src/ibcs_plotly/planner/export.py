@@ -12,8 +12,8 @@ from .profile import DatasetProfile, coerce_types, profile_dataframe
 
 INSTRUCTIONS = (
     "You are helping plan business charts that follow IBCS notation: AC (actual) dark, "
-    "PY (previous) light, variance green when favourable and red when not, "
-    "composition as sorted bars (never pies), "
+    "PY (previous) light, PL (plan/budget) outlined, FC (forecast) hatched, variance green when "
+    "favourable and red when not, composition as sorted bars (never pies), "
     "comparable small multiples on one scale. Use only the columns listed. Propose or "
     "refine ChartSpec objects (kind, params, rationale); do not invent columns or values. "
     "Specs with status 'ready' can be rendered as-is by ibcs_plotly.planner.render_spec. "
@@ -26,7 +26,9 @@ CHART_SPEC_SCHEMA = {
     "kind": ["grouped_column", "horizontal_bar", "variance_waterfall",
              "small_multiples", "time_series"],
     "params": "dict; keys depend on kind (measure, category, period_col, current, previous, "
-              "agg, time_col, panel, calc, window, top_n, higher_is_better: false for costs)",
+              "agg, time_col, panel, calc, window, top_n, higher_is_better: false for costs, "
+              "scenario_col, scenario, reference: PL|FC|PY, reference_measure, "
+              "reference_scenario, match_on)",
     "title": "str", "rationale": "str", "status": ["ready", "needs_work"], "issues": "list[str]",
 }
 
