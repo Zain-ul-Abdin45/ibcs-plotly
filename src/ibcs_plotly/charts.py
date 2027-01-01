@@ -27,11 +27,13 @@ def grouped_column(
     ac, py: sequences of values, same length as labels.
     show_py: when False, only AC is drawn and the variance pin is omitted -
         use this when there is no valid comparison period.
+
+    Where PY is zero, negative or missing a percentage is undefined: the pin reads "n/a".
     """
     ac = np.asarray(ac, dtype=float)
     py = np.asarray(py, dtype=float)
 
-    var_pct = np.zeros(len(ac))
+    var_pct = np.full(len(ac), np.nan)
     if show_py:
         np.divide((ac - py) * 100, py, out=var_pct, where=py > 0)
 
@@ -42,12 +44,12 @@ def grouped_column(
     if show_py:
         fig.add_trace(go.Bar(
             x=list(labels), y=py, name="PY", marker_color=theme.py,
-            width=0.7, offsetgroup=0,
+            width=0.7,
         ), row=1, col=1)
 
     fig.add_trace(go.Bar(
         x=list(labels), y=ac, name="AC", marker_color=theme.ac,
-        width=0.42 if show_py else 0.6, offsetgroup=0,
+        width=0.42 if show_py else 0.6,
     ), row=1, col=1)
 
     if show_py:
@@ -57,6 +59,10 @@ def grouped_column(
             marker_color=colors, width=0.12,
         ), row=2, col=1)
         fig.add_hline(y=0, line_width=0.5, line_color=theme.border, row=2, col=1)
+        for label, v in zip(labels, var_pct):
+            if np.isnan(v):
+                fig.add_annotation(x=label, y=0, text="n/a", showarrow=False, yshift=7,
+                                   font=dict(size=10, color=theme.text_secondary), row=2, col=1)
 
     fig.update_layout(
         **theme.plotly_layout(), height=height, barmode="overlay",
@@ -159,7 +165,8 @@ def small_multiples(
 
     series: {panel_title: (x_labels, y_values)}. IBCS's CHECK rule requires
     comparable small multiples to share a scale - otherwise similar-looking
-    lines can hide very different magnitudes. This enforces that.
+    lines can hide very different magnitudes. This enforces that. The scale
+    always includes zero and extends below it when there are negative values.
     """
     titles = list(series.keys())
     rows = -(-len(titles) // cols)  # ceil division
@@ -170,10 +177,11 @@ def small_multiples(
         vertical_spacing=0.18, horizontal_spacing=0.08,
     )
 
-    max_val = 0.0
+    min_val = max_val = 0.0
     for i, title in enumerate(titles):
         xl, yl = series[title]
-        max_val = max(max_val, max(yl) if len(yl) else 0)
+        finite = [v for v in yl if v is not None and np.isfinite(v)]
+        min_val, max_val = min([min_val, *finite]), max([max_val, *finite])
         r, c = divmod(i, cols)
         fig.add_trace(go.Scatter(
             x=list(xl), y=list(yl), mode="lines",
@@ -184,7 +192,9 @@ def small_multiples(
     y_axis_keys = ["yaxis"] + [f"yaxis{i}" for i in range(2, rows * cols + 1)]
     for key in y_axis_keys:
         fig.update_layout(**{key: dict(
-            range=[0, max_val * 1.15], gridcolor=theme.border, gridwidth=0.5,
+            range=[min_val * 1.15 if min_val < 0 else 0, max_val * 1.15],
+            gridcolor=theme.border, gridwidth=0.5,
+            **(dict(zeroline=True, zerolinecolor=theme.text_secondary) if min_val < 0 else {}),
         )})
     fig.update_layout(**theme.plotly_layout(), height=height)
     for ann in fig.layout.annotations:

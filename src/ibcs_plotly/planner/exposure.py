@@ -74,11 +74,15 @@ def expose(
     profile: DatasetProfile | None = None,
     pii_columns: tuple[str, ...] = (),
     min_group: int = MIN_GROUP,
+    coerced: bool = False,
 ) -> dict:
-    """Return a JSON-serialisable view of `df` limited to `tier`."""
+    """Return a JSON-serialisable view of `df` limited to `tier`.
+
+    coerced: `df` is already the output of `coerce_types`; skip converting it again.
+    """
     tier = Tier.parse(tier)
-    df = coerce_types(df)
-    profile = profile or profile_dataframe(df, pii_columns)
+    df = df if coerced else coerce_types(df)
+    profile = profile or profile_dataframe(df, pii_columns, coerced=True)
     pii_cols = {c.name for c in profile.columns if c.pii}
 
     out: dict = {

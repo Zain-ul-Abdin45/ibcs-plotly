@@ -8,7 +8,7 @@ import pandas as pd
 
 from .exposure import MIN_GROUP, Tier, expose
 from .plan import build_plan
-from .profile import coerce_types, profile_dataframe
+from .profile import DatasetProfile, coerce_types, profile_dataframe
 
 INSTRUCTIONS = (
     "You are helping plan business charts that follow IBCS notation: AC (actual) dark, "
@@ -40,14 +40,16 @@ def llm_context(
     max_rows: int = 1000,
     pii_columns: tuple[str, ...] = (),
     min_group: int = MIN_GROUP,
+    profile: DatasetProfile | None = None,
+    coerced: bool = False,
 ) -> dict:
     """Bundle exposure view + plan + instructions at `tier`."""
     tier = Tier.parse(tier)
-    df = coerce_types(df)
-    profile = profile_dataframe(df, pii_columns)
-    plan = build_plan(df, tier, goal, profile=profile)
+    df = df if coerced else coerce_types(df)
+    profile = profile or profile_dataframe(df, pii_columns, coerced=True)
+    plan = build_plan(df, tier, goal, profile=profile, coerced=True)
     data = expose(df, tier, allow_pii=allow_pii, sample_rows=sample_rows, max_rows=max_rows,
-                  profile=profile, min_group=min_group)
+                  profile=profile, min_group=min_group, coerced=True)
     return {
         "instructions": INSTRUCTIONS,
         "goal": goal,

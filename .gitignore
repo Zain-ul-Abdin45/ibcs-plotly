@@ -13,3 +13,7 @@ venv/
 # unit tests, seed/real data, harnesses, reports, image-generation scripts, instructions.
 tests/
 testdata/
+
+# deployment secrets and data
+deploy/tokens.txt
+/data/

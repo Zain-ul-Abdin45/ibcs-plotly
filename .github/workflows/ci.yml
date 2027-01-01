@@ -19,16 +19,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev,streamlit]"
+      - run: pip install -e ".[dev,streamlit,mcp]"
       - run: ruff check src examples
       - name: Import every module
-        run: python -c "import ibcs_plotly, ibcs_plotly.lint, ibcs_plotly.mcp_server, ibcs_plotly.streamlit_ext, ibcs_plotly.planner"
+        run: python -c "import ibcs_plotly, ibcs_plotly.lint, ibcs_plotly.mcp_server, ibcs_plotly.http_server, ibcs_plotly.streamlit_ext, ibcs_plotly.planner"
       - name: Smoke test (plan, render and lint charts end to end)
         run: |
           python - <<'PY'
           import numpy as np
           import pandas as pd
-          from ibcs_plotly import check_figure
+          from ibcs_plotly import check_figure, grouped_column, small_multiples
           from ibcs_plotly.planner import build_plan, expose, llm_context, render_spec
 
           rng = np.random.default_rng(0)
@@ -48,5 +48,25 @@ jobs:
           schema = str(llm_context(df, "SCHEMA"))
           assert "u1@example.com" not in schema and "email" not in plan.summary["columns"].__str__()
           assert {r["email"] for r in expose(df, "SAMPLE")["rows"]} == {"***"}
+          loss = small_multiples({"A": ([1, 2], [-9, 4]), "B": ([1, 2], [1, 2])})
+          assert loss.layout.yaxis.range[0] < -9, "losses must be visible"
+          pin = grouped_column([50, 10, 3], [-100, 0, 2], list("abc"))
+          assert [a.x for a in pin.layout.annotations] == ["a", "b"], "undefined variance is n/a"
           print("smoke ok:", sorted(kinds))
           PY
+      - name: HTTP smoke test (two servers share work, and refuse unknown callers)
+        run: |
+          mkdir -p /tmp/smoke && printf 'region,revenue\nN,1\nS,2\nN,3\n' > /tmp/smoke/s.csv
+          export IBCS_MCP_DATA_DIR=/tmp/smoke IBCS_HTTP_TOKENS="ci:$(openssl rand -hex 32)"
+          IBCS_HTTP_PORT=8001 ibcs-plotly-http & IBCS_HTTP_PORT=8002 ibcs-plotly-http &
+          for p in 8001 8002; do
+            curl -sf --retry 30 --retry-delay 1 --retry-connrefused localhost:$p/readyz
+          done
+          call() {
+            curl -s "localhost:$1/mcp" -H "authorization: Bearer $2" \
+              -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$3\",\"arguments\":$4}}"
+          }
+          call 8001 "${IBCS_HTTP_TOKENS#ci:}" load_dataset '{"path":"s.csv"}' | grep -q n_rows
+          call 8002 "${IBCS_HTTP_TOKENS#ci:}" plan_charts '{"name":"s.csv"}' | grep -q horizontal_bar
+          call 8001 wrong plan_charts '{"name":"s.csv"}' | grep -q 'unknown bearer token'

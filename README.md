@@ -121,7 +121,38 @@ Claude Desktop or any client that uses a JSON config:
 Then ask, for example: *"Load sales.csv and plan the charts that show how revenue compares with last year."*
 The assistant loads the file, reads the plan, and asks for charts to be rendered. The images are written
 to your machine; the assistant never receives more than the tier allows. Optional settings:
-`IBCS_MCP_MIN_GROUP`, `IBCS_MCP_PII_COLUMNS`, `IBCS_MCP_ALLOW_PII`, `IBCS_MCP_MAX_BYTES`.
+`IBCS_MCP_MIN_GROUP`, `IBCS_MCP_PII_COLUMNS`, `IBCS_MCP_ALLOW_PII`, `IBCS_MCP_MAX_BYTES`,
+`IBCS_MCP_CACHE_BYTES`, `IBCS_MCP_MAX_CONCURRENCY`, `IBCS_MCP_OUTPUT_DIR`, `IBCS_MCP_OUTPUT_URL`.
+
+### Serve a team over HTTP
+
+`ibcs-plotly-http` serves the same tools, under the same tier ceiling, to many people:
+
+```bash
+echo "alice:$(openssl rand -hex 32)" > tokens.txt        # one user:token per line
+IBCS_MCP_DATA_DIR=./data IBCS_MCP_MAX_TIER=STATS IBCS_HTTP_TOKENS_FILE=tokens.txt ibcs-plotly-http
+claude mcp add --transport http ibcs http://localhost:8000/mcp --header "Authorization: Bearer <token>"
+```
+
+To run several replicas behind nginx with Docker, follow the comment at the top of
+[`deploy/compose.yaml`](https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/deploy/compose.yaml).
+
+| To handle | Change |
+|---|---|
+| bigger files | `IBCS_MCP_MAX_BYTES`, then `IBCS_MCP_CACHE_BYTES` and the machine's memory |
+| more users on one machine | `IBCS_HTTP_WORKERS` (each worker has its own cache, so memory use multiplies) |
+| more users than one machine | more replicas: requests carry no session, so any replica can answer any call |
+
+- Replicas must see the same data directory. It can be mounted read-only if `IBCS_MCP_OUTPUT_DIR` is set.
+- A dataset's name is its path in the data directory, and a changed file is read again on the next call.
+- Charts are written on the server under unique names. Set `IBCS_MCP_OUTPUT_URL` if a web server behind
+  your company sign-in serves that folder; results then include a link. Old charts are not deleted for you.
+- Each call is logged as one JSON line: user, tool, dataset, tier, outcome and duration, never cell values.
+- `/healthz` and `/readyz` are for load balancers. Terminate TLS there too: the server speaks plain HTTP.
+- All tokens have equal access. Run one deployment per team if teams must not see each other's data.
+
+Measured with 12 clients planning charts on a 1-million-row file: 17 calls/s with one replica and
+41 with three, all on one 11-CPU laptop. Stopping a replica during the run caused no failed calls.
 
 ### Exposure preview
 
@@ -179,7 +210,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames | 114 | roles, tiers, plans, rendering, lint, MCP session, HTML escaping |
+| Unit tests | small crafted frames | 134 | roles, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 53 generated files | 2,351 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 26 open datasets (below) | 1,069 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all six tools, tier ceiling, path-traversal refusals |
@@ -224,6 +255,7 @@ Chen, D. (2012), "Online Retail II", UCI Machine Learning Repository (CC BY 4.0)
 - `ibcs_plotly.planner` — dataset profiling, exposure tiers, chart plans, spec renderer, LLM export
 - `ibcs_plotly.check_figure` — IBCS compliance checker for any Plotly figure
 - `ibcs_plotly.mcp_server` — MCP server (`ibcs-plotly-mcp`) for AI-assisted chart planning
+- `ibcs_plotly.http_server` — the same tools over HTTP for a team (`ibcs-plotly-http`)
 
 Not in scope yet: matplotlib/other backends, PDF/PPT export.
 

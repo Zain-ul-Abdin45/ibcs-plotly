@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ibcs-plotly"
-version = "0.2.3"
+version = "0.3.0"
 description = "Interactive IBCS-compliant business charts on Plotly, with optional Streamlit components"
 readme = "README.md"
 license = "MIT"
@@ -31,6 +31,7 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
 ibcs-plotly-mcp = "ibcs_plotly.mcp_server:main"
+ibcs-plotly-http = "ibcs_plotly.http_server:main"
 
 [project.urls]
 Homepage = "https://github.com/Zain-ul-Abdin45/ibcs-plotly"

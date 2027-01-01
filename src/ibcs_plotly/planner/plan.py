@@ -20,6 +20,7 @@ from .profile import (
     coerce_types,
     core_date_bounds,
     profile_dataframe,
+    unique_labels,
 )
 
 MAX_BAR_CATEGORIES = 30
@@ -185,10 +186,12 @@ def build_plan(
     *,
     profile: DatasetProfile | None = None,
     pii_columns: tuple[str, ...] = (),
+    coerced: bool = False,
 ) -> Plan:
+    """coerced: `df` is already the output of `coerce_types`; skip converting it again."""
     tier = Tier.parse(tier)
-    df = coerce_types(df)
-    profile = profile or profile_dataframe(df, pii_columns)
+    df = df if coerced else coerce_types(df)
+    profile = profile or profile_dataframe(df, pii_columns, coerced=True)
     measure = _pick_measure(profile, goal)
     dims = [d for d in profile.by_role("dimension") if not d.pii]
     warnings: list[str] = []
@@ -226,8 +229,8 @@ def build_plan(
                     f"'{d.name}' mixes totals/regions ({labels[:3]}) with detail rows: charts "
                     "exclude them so totals are not double counted.")
         for d in dims:
-            raw = df[d.name].dropna().astype(str)
             if 1 < d.n_unique <= 500:
+                raw = unique_labels(df[d.name])
                 norm = raw.str.strip().str.casefold().nunique()
                 if norm < raw.nunique():
                     warnings.append(
@@ -281,7 +284,7 @@ def build_plan(
             Calculation("delta", f"Variance {ml} AC-PY", f"{agg}({ml})[AC] - {agg}({ml})[PY]",
                         [m, pcol], True),
             Calculation("delta_pct", f"Variance % {ml}", "(AC - PY) / PY * 100", [m, pcol], True,
-                        "undefined where PY is 0; the library returns None/0 there"),
+                        "undefined where PY is zero or negative; shown as n/a"),
         ]
     else:
         calcs.append(Calculation("delta", f"Variance {ml} AC-PY", "needs two periods", [m], False,
