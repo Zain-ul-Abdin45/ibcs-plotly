@@ -50,7 +50,11 @@ def has_comparison(df_py: pd.DataFrame) -> bool:
 
 
 def safe_delta_pct(current_val: float, previous_val: float | None) -> float | None:
-    """Percent variance of current vs previous, or None when not computable."""
-    if previous_val in (None, 0):
+    """Percent variance of current vs previous, or None when it has no meaning.
+
+    That is when previous is missing, zero or negative: dividing by a negative base flips the
+    sign, so a recovery from -100 to +50 would read as -150%.
+    """
+    if previous_val is None or previous_val <= 0:
         return None
     return (current_val - previous_val) / previous_val * 100

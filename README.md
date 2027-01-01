@@ -210,7 +210,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames | 132 | roles, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames | 134 | roles, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 53 generated files | 2,351 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 26 open datasets (below) | 1,069 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all six tools, tier ceiling, path-traversal refusals |

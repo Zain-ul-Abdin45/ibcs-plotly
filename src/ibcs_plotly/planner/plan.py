@@ -284,7 +284,7 @@ def build_plan(
             Calculation("delta", f"Variance {ml} AC-PY", f"{agg}({ml})[AC] - {agg}({ml})[PY]",
                         [m, pcol], True),
             Calculation("delta_pct", f"Variance % {ml}", "(AC - PY) / PY * 100", [m, pcol], True,
-                        "undefined where PY is 0; the library returns None/0 there"),
+                        "undefined where PY is zero or negative; shown as n/a"),
         ]
     else:
         calcs.append(Calculation("delta", f"Variance {ml} AC-PY", "needs two periods", [m], False,

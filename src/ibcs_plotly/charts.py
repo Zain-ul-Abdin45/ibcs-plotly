@@ -44,12 +44,12 @@ def grouped_column(
     if show_py:
         fig.add_trace(go.Bar(
             x=list(labels), y=py, name="PY", marker_color=theme.py,
-            width=0.7, offsetgroup=0,
+            width=0.7,
         ), row=1, col=1)
 
     fig.add_trace(go.Bar(
         x=list(labels), y=ac, name="AC", marker_color=theme.ac,
-        width=0.42 if show_py else 0.6, offsetgroup=0,
+        width=0.42 if show_py else 0.6,
     ), row=1, col=1)
 
     if show_py:
