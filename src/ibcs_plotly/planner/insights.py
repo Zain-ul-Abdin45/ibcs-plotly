@@ -43,6 +43,8 @@ class Periods:
 
 def _aggregate(df, key, measure, agg):
     agg = "sum" if agg == "closing" else agg  # the caller kept only the closing rows
+    if measure != "*" and np.isinf(df[measure].to_numpy(dtype=float, na_value=np.nan)).any():
+        df = df.assign(**{measure: df[measure].replace([np.inf, -np.inf], np.nan)})
     g = df.groupby(key)
     return (g.size() if measure == "*" else g[measure].agg(agg)).astype(float), g.size()
 
@@ -317,7 +319,7 @@ _ENTITY_NAME = re.compile(
 
 
 def _typical(rows: pd.DataFrame, m: str, label: str, min_rows: int) -> dict:
-    x = rows[m].dropna()
+    x = rows[m].replace([np.inf, -np.inf], np.nan).dropna()
     if len(x) < 10 * min_rows:  # the outer tenth is shown, so it must hold min_rows too
         raise stats.NotEnoughData(f"needs {max(20, 10 * min_rows)} rows, found {len(x)}")
     d = stats.distribution(x)
@@ -362,6 +364,7 @@ _NO = {"false", "no", "n", "0", "0.0"}
 def _rates(df: pd.DataFrame, profile: DatasetProfile, min_rows: int) -> list[dict]:
     """Yes/no columns as a share with its range, and the groups that clearly differ."""
     out, seen = [], []
+    df = df.reset_index(drop=True)  # joined files repeat their row labels
     for c in profile.columns:
         if c.pii or c.n_unique != 2 or c.role not in ("boolean", "dimension", "measure"):
             continue
@@ -467,7 +470,7 @@ def _consistency(df, params: dict, label: str) -> dict:
 
     ac, ref, name = comparison(df, params)
     ac, ref = (closing_rows(x, params, params["category"]) for x in (ac, ref))
-    a, b = (_aggregate(x, params["category"], params["measure"], params["agg"])[0]
+    a, b = (_aggregate(x, params["category"], params["measure"], params["agg"])[0].dropna()
             for x in (ac, ref))
     both = a.index.intersection(b.index)
     c = stats.consistent_change(a[both], b[both])

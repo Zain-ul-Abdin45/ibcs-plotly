@@ -1,6 +1,13 @@
-# ibcs-plotly
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/ibcs-plotly-header-dark.svg">
+  <img src="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/ibcs-plotly-header-light.svg" alt="ibcs-plotly" width="480">
+</picture>
+</h1>
 
-Interactive [IBCS](https://www.ibcs.com/)-compliant business charts on Plotly, with optional Streamlit components.
+Interactive [IBCS](https://www.ibcs.com/)-style business charts on Plotly, with optional Streamlit components.
+
+*Not officially affiliated with or certified by the IBCS Association or Plotly.*
 
 IBCS (International Business Communication Standards) fixes a small set of
 rules for business reports: current-period and comparison-period values get
@@ -62,7 +69,7 @@ streamlit run examples/streamlit_demo.py
 ## Plan charts with AI (MCP)
 
 `ibcs_plotly.planner` profiles a dataset, works out what can be calculated
-(variance AC-PY, variance %, share, rank, trend, rolling, YTD), and emits a
+(variance against last year, budget or forecast, share, rank, trend, rolling, YTD), and emits a
 plan of IBCS chart specs that a developer - or an agent - can build from.
 An MCP server exposes this to any MCP-capable assistant.
 
@@ -157,7 +164,7 @@ Measured with 12 clients planning charts on a 1-million-row file: 17 calls/s wit
 ### Exposure preview
 
 `streamlit run examples/exposure_preview.py` shows exactly what an assistant would receive from your data
-at each tier, before you connect anything. Upload a file (or use the built-in sample), pick a tier, mark extra
+at each tier, before you connect anything. Upload a file, connect to a database, or use the built-in sample. Pick a tier, mark extra
 sensitive columns, and read the JSON, the plan and the charts. The last tab prints the matching MCP server
 settings. Nothing leaves your machine.
 
@@ -166,6 +173,32 @@ settings. Nothing leaves your machine.
 At the SAMPLE tier the email column is masked in every row:
 
 <img src="https://raw.githubusercontent.com/Zain-ul-Abdin45/ibcs-plotly/main/docs/images/exposure_preview_masked_rows.png" alt="Masked rows at the SAMPLE tier" width="800">
+
+### Read from a database
+
+```bash
+pip install "ibcs-plotly[postgres]"   # or [odbc] for SQL Server, MySQL, Oracle, Impala; SQLite needs nothing
+```
+
+```python
+from ibcs_plotly import database as db
+
+conn = db.from_string("postgresql://user:password@host:5432/sales")
+db.list_tables(conn)                                # [("public", "orders"), ...]
+df, complete = db.read(conn, ("public", "orders"))  # complete is False if the row limit cut it off
+df, _ = db.read(conn, query="SELECT month, region, SUM(revenue) AS revenue FROM orders GROUP BY 1, 2")
+```
+
+- Connection strings can be `postgresql://...`, `host=... dbname=...`, `sqlite:///file.db`, or ODBC
+  (`DRIVER={...};SERVER=...;`). `db.Connection` takes the separate fields instead.
+- SQLite and PostgreSQL are opened read-only. Over ODBC the driver may ignore that request, so use a read-only
+  account; only tables and views can be read there, not free queries.
+- `db.ConnectionStore` saves connections for reuse, without the password.
+- PostgreSQL and SQLite were tested against real databases. The ODBC connection strings follow the vendors'
+  documentation and have not been tried against live servers yet.
+
+The exposure preview has the same as a form. Run it on your own machine: whoever opens the page can connect to
+any database that machine can reach.
 
 ### Costs, churn and other measures where less is better
 
@@ -274,7 +307,7 @@ The functions in `ibcs_plotly.stats` (`trend`, `anomalies`, `drivers`, `consiste
 multi-month totals, so treat the range and the chance as slightly optimistic. Series that drift for long stretches still
 trigger false trends more often than the confidence level suggests.
 
-### LLM-ready export and compliance check
+### LLM-ready export and IBCS rule check
 
 ```python
 from ibcs_plotly.planner import llm_context, estimate_tokens, to_json
@@ -317,7 +350,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 385 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 414 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
@@ -361,7 +394,7 @@ Chen, D. (2012), "Online Retail II", UCI Machine Learning Repository (CC BY 4.0)
 - `ibcs_plotly.streamlit_ext` — `kpi_card`, `legend_html`, `inject_theme_css`
 
 - `ibcs_plotly.planner` — dataset profiling, exposure tiers, chart plans, spec renderer, LLM export
-- `ibcs_plotly.check_figure` — IBCS compliance checker for any Plotly figure
+- `ibcs_plotly.check_figure` — checks any Plotly figure against a set of IBCS rules
 - `ibcs_plotly.mcp_server` — MCP server (`ibcs-plotly-mcp`) for AI-assisted chart planning
 - `ibcs_plotly.http_server` — the same tools over HTTP for a team (`ibcs-plotly-http`)
 

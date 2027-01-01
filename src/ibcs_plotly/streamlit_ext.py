@@ -16,6 +16,27 @@ def base_css(theme: IBCSTheme = DEFAULT_THEME) -> str:
     return f"""
 <style>
   .stApp {{ background-color: {theme.bg_page}; }}
+  /* the page is light even if the viewer's browser is in dark mode, so the text must be dark */
+  [data-testid="stHeader"] {{ background: transparent; }}
+  [data-testid="stHeader"] button, [data-testid="stHeader"] span {{ color: {theme.text_primary}; }}
+  [data-testid="stMain"] :is(h1, h2, h3, h4, h5, h6),
+  [data-testid="stMain"] :is(p, li, td, th, label):not(button:not([role="tab"]) *) {{
+    color: {theme.text_primary};
+  }}
+  [data-testid="stMain"] [role="tab"][aria-selected="true"] p {{ color: {theme.var_neg}; }}
+  [data-testid="stMain"] [data-testid="stCaptionContainer"] :is(p, li) {{
+    color: {theme.text_secondary};
+  }}
+  [data-testid="stPlotlyChart"] svg text {{ fill: {theme.text_primary} !important; }}
+  [data-testid="stMain"] [data-testid="stExpander"] details {{
+    background: {theme.bg_card}; border: 0.5px solid {theme.border};
+  }}
+  [data-testid="stMain"] [data-testid="stExpander"] summary {{
+    background: transparent; color: {theme.text_primary};
+  }}
+  [data-testid="stMain"] [data-testid="stCheckbox"] label > div:first-of-type {{
+    outline: 1px solid {theme.text_secondary};
+  }}
   .ibcs-kpi-card {{
     background: {theme.bg_card}; border: 0.5px solid {theme.border};
     border-radius: 10px; padding: 1rem 1.25rem;

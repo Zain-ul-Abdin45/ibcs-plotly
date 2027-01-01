@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+<title id="t">ibcs-plotly</title>
+<rect width="512" height="512" rx="72" fill="#F7F6F3"/>
+<rect x="74" y="191" width="156" height="234" fill="#B4B2A9"/>
+<rect x="100" y="295" width="104" height="130" fill="#2C2C2A"/>
+<rect x="100" y="191" width="104" height="104" fill="#A32D2D"/>
+<rect x="282" y="243" width="156" height="182" fill="#B4B2A9"/>
+<rect x="308" y="243" width="104" height="182" fill="#2C2C2A"/>
+<rect x="308" y="87" width="104" height="156" fill="#639922"/>
+</svg>

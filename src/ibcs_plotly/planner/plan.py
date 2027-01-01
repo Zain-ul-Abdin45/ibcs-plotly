@@ -167,7 +167,7 @@ _SECONDARY_TIME = re.compile(
 
 def _time_cols(profile: DatasetProfile) -> list:
     """Event-date columns first; 'updated/closed/due' style timestamps last (and never used)."""
-    cols = profile.by_role("time")
+    cols = [c for c in profile.by_role("time") if c.n_unique]  # an empty one dates nothing
     primary = [c for c in cols if not _SECONDARY_TIME.search(c.name)]
     return primary or cols
 
@@ -387,6 +387,7 @@ def build_plan(
             warnings.append("No actual values yet: nothing to compare with the plan or forecast.")
             df, actuals, refs = everything, {}, {}
 
+    time_cols = [c for c in time_cols if df[c.name].notna().any()]  # the actual rows may lack them
     m = measure.name
     ml = "rows" if m == "*" else m
     # Ratios/rates must be averaged, never summed. The name is public; a value-based
