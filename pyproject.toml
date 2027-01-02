@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ibcs-plotly"
-version = "0.4.1"
+version = "0.4.2"
 description = "Interactive IBCS-style business charts on Plotly, with optional Streamlit components"
 readme = "README.md"
 license = "MIT"
