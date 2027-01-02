@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ibcs-plotly"
-version = "0.4.2"
+version = "0.5.0"
 description = "Interactive IBCS-style business charts on Plotly, with optional Streamlit components"
 readme = "README.md"
 license = "MIT"
@@ -16,7 +16,11 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Visualization",
+    "Typing :: Typed",
 ]
 dependencies = [
     "plotly>=5.18",
@@ -38,6 +42,7 @@ ibcs-plotly-http = "ibcs_plotly.http_server:main"
 [project.urls]
 Homepage = "https://github.com/Zain-ul-Abdin45/ibcs-plotly"
 Issues = "https://github.com/Zain-ul-Abdin45/ibcs-plotly/issues"
+Changelog = "https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ibcs_plotly"]

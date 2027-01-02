@@ -1,0 +1,31 @@
+name: Bug report
+description: Something is wrong, crashes or shows a wrong number
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        If data was shown that should have stayed hidden, do not report it here: see
+        [SECURITY.md](https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/SECURITY.md).
+        Please use made-up data in your example.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest example that shows it
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: ibcs-plotly, Python, pandas and plotly
+      placeholder: ibcs-plotly 0.5.0, Python 3.12, pandas 3.1, plotly 7.3
+    validations:
+      required: true

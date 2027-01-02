@@ -5,11 +5,12 @@ findings for the rules that can be verified mechanically from the figure
 alone. It cannot judge titles, units or message quality.
 
 Rules:
-    no-pie        pie/donut traces: use sorted bars for composition (error)
+    no-pie        pie, donut and sunburst traces: use sorted bars for composition (error)
     no-3d         3D traces distort magnitude (error)
-    zero-baseline bar axes must include zero (error)
+    zero-baseline bar axes must include zero, and cannot be logarithmic (error)
     shared-scale  comparable panels must share one value scale (warning)
-    semantic-color  traces named AC/PY/Delta must use the theme colors (warning)
+    semantic-color  traces named AC/PY/Delta must use the theme colors, and PL/FC bars must be
+                  outlined or hatched (warning)
     too-many-categories  more categories than a bar chart can label (warning)
     color-noise   many unrelated bar colors with no semantic meaning (warning)
     legend        several traces but no legend (warning)
@@ -18,6 +19,7 @@ Rules:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from numbers import Real
 
 import plotly.graph_objects as go
 
@@ -25,6 +27,8 @@ from .theme import DEFAULT_THEME, IBCSTheme
 
 MAX_CATEGORIES = 30
 MAX_PLAIN_COLORS = 4
+_ROUND = {"pie", "sunburst", "funnelarea"}
+_EMPTY_FILLS = {"white", "#fff", "#ffffff", "transparent", "rgba(0,0,0,0)"}
 _THREE_D = {"scatter3d", "surface", "mesh3d", "cone", "streamtube", "isosurface", "volume"}
 
 
@@ -52,16 +56,38 @@ def _color(trace):
     return line.color if line is not None else None
 
 
+def _cut_off_at(axis) -> float | None:
+    """Where a value axis that leaves out zero begins, or None if zero is on it."""
+    options = axis.autorangeoptions
+    limits = [tuple(axis.range or (None, None)), (axis.minallowed, axis.maxallowed),
+              (options.minallowed, options.maxallowed), (options.clipmin, options.clipmax)]
+    for low, high in limits:
+        if not all(v is None or isinstance(v, Real) for v in (low, high)):
+            continue  # dates or categories
+        if low is not None and high is not None:
+            low, high = min(low, high), max(low, high)  # a reversed axis
+        if low is not None and low > 0:
+            return low
+        if high is not None and high < 0:
+            return high
+    return None
+
+
+def _is_open_bar(trace, theme: IBCSTheme) -> bool:
+    """Outlined or hatched, as plan and forecast bars should be."""
+    fill = _color(trace)
+    shape = trace.marker.pattern.shape
+    return bool(shape) or not isinstance(fill, str) \
+        or fill.lower().replace(" ", "") in _EMPTY_FILLS | {theme.bg_card.lower()}
+
+
 def check_figure(fig: go.Figure, theme: IBCSTheme = DEFAULT_THEME) -> list[Finding]:
     out: list[Finding] = []
     traces = list(fig.data)
 
-    for kind, rule, msg in (
-        ("pie", "no-pie", "Pie/donut chart: IBCS prefers sorted bars so magnitude and rank "
-                          "can be compared."),
-    ):
-        if any(t.type == kind for t in traces):
-            out.append(Finding(rule, "error", msg))
+    if any(t.type in _ROUND for t in traces):
+        out.append(Finding("no-pie", "error", "Pie, donut or sunburst chart: IBCS prefers sorted "
+                                              "bars so magnitude and rank can be compared."))
     if any(t.type in _THREE_D for t in traces):
         out.append(Finding("no-3d", "error", "3D chart: depth distorts magnitude."))
 
@@ -71,10 +97,14 @@ def check_figure(fig: go.Figure, theme: IBCSTheme = DEFAULT_THEME) -> list[Findi
             continue
         axis = "xaxis" if t.orientation == "h" else "yaxis"
         layout_axis = fig.layout[_axis_key(t, axis)]
-        rng = layout_axis.range
-        if rng is not None and rng[0] is not None and rng[0] > 0:
+        if layout_axis.type == "log":
+            out.append(Finding("zero-baseline", "error", "Bar axis is logarithmic: it has no zero, "
+                                                         "so bar lengths mean nothing."))
+            break
+        edge = _cut_off_at(layout_axis)
+        if edge is not None:
             out.append(Finding("zero-baseline", "error",
-                               f"Bar axis starts at {rng[0]}: bars must start at zero."))
+                               f"Bar axis starts at {edge}: bars must start at zero."))
             break
 
     # shared scale across comparable panels
@@ -103,6 +133,11 @@ def check_figure(fig: go.Figure, theme: IBCSTheme = DEFAULT_THEME) -> list[Findi
         if want and isinstance(got, str) and got.lower() != want.lower():
             out.append(Finding("semantic-color", "warning",
                                f"Trace '{t.name}' uses {got}; AC/PY must use {want}."))
+        if t.type == "bar" and (t.name or "").strip().upper() in ("PL", "FC") \
+                and not _is_open_bar(t, theme):
+            out.append(Finding("semantic-color", "warning",
+                               f"Bars named '{t.name}' are filled with {got}: plan must be "
+                               "outlined and forecast hatched, so they do not read as actuals."))
         if (t.name or "").lower().startswith("delta") and isinstance(_color(t), (list, tuple)):
             bad = {c for c in _color(t) if c not in (theme.var_pos, theme.var_neg)}
             if bad:

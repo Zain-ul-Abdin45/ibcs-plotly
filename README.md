@@ -198,6 +198,7 @@ df, _ = db.read(conn, query="SELECT month, region, SUM(revenue) AS revenue FROM 
 
 - Connection strings can be `postgresql://...`, `host=... dbname=...`, `sqlite:///file.db`, or ODBC
   (`DRIVER={...};SERVER=...;`). `db.Connection` takes the separate fields instead.
+- A query is one SELECT. Comments, and `;` inside quotes, are fine.
 - SQLite and PostgreSQL are opened read-only. Over ODBC the driver may ignore that request, so use a read-only
   account; only tables and views can be read there, not free queries.
 - `db.ConnectionStore` saves connections for reuse, without the password.
@@ -330,8 +331,8 @@ for f in check_figure(fig):        # works on any Plotly figure
     print(f.severity, f.rule, f.message)
 ```
 
-`check_figure` flags pies, 3D, truncated bar axes, unshared small-multiple
-scales, wrong AC/PY/variance colors, too many categories and color noise.
+`check_figure` flags pies and sunbursts, 3D, truncated or logarithmic bar axes, unshared small-multiple
+scales, wrong AC/PY/variance colors, filled plan or forecast bars, too many categories and color noise.
 It checks only what is mechanically verifiable from the figure; it cannot
 judge titles, units or message quality.
 
@@ -360,7 +361,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 692 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 765 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
@@ -409,6 +410,13 @@ Chen, D. (2012), "Online Retail II", UCI Machine Learning Repository (CC BY 4.0)
 - `ibcs_plotly.http_server` — the same tools over HTTP for a team (`ibcs-plotly-http`)
 
 Not in scope yet: matplotlib/other backends, PDF/PPT export.
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/CONTRIBUTING.md), and
+[SECURITY.md](https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/SECURITY.md) for reporting a data leak or other
+security problem. Changes are listed in
+[CHANGELOG.md](https://github.com/Zain-ul-Abdin45/ibcs-plotly/blob/main/CHANGELOG.md).
 
 ## License
 

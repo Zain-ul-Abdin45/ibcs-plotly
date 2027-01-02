@@ -6,6 +6,7 @@ the base CSS. Import this module only if streamlit is installed
 from __future__ import annotations
 
 import html
+import inspect
 
 import numpy as np
 
@@ -63,6 +64,16 @@ def inject_theme_css(theme: IBCSTheme = DEFAULT_THEME) -> None:
     import streamlit as st
 
     st.markdown(base_css(theme), unsafe_allow_html=True)
+
+
+def full_width(widget) -> dict:
+    """Arguments that stretch an element: st.plotly_chart(fig, **full_width(st.plotly_chart)).
+
+    Streamlit replaced use_container_width with width="stretch"; this picks the one it knows.
+    """
+    width = inspect.signature(widget).parameters.get("width")
+    new = width is not None and isinstance(width.default, str)
+    return {"width": "stretch"} if new else {"use_container_width": True}
 
 
 def kpi_card(
