@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[mcp]" pyarrow openpyxl \
+RUN pip install --no-cache-dir ".[mcp]" \
     && useradd --system --uid 10001 ibcs \
     && mkdir /data /charts && chown ibcs /charts
 USER ibcs
