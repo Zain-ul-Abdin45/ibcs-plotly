@@ -84,13 +84,16 @@ less per call, never more:
 | `FULL` | + all rows (capped). PII columns are masked in SAMPLE/FULL by default |
 
 Columns that hold people's names (`customer_name`, or `employee` with values like "Ann Lee") count as PII, as do
-emails, phones and addresses. PII columns are not charted by the planner. Detection is a best effort: add your own
+emails, phones and addresses. PII columns are not charted by the planner. Figures about them are not PII: `birth_rate`,
+`card_sales` and `tokens_used` are charted. Detection is a best effort: add your own
 with `IBCS_MCP_PII_COLUMNS`. Chart requests cannot name PII values, or any value from the data at `SCHEMA`.
 
 ```bash
 pip install "ibcs-plotly[mcp]"
 IBCS_MCP_DATA_DIR=./data IBCS_MCP_MAX_TIER=STATS ibcs-plotly-mcp
 ```
+
+It reads CSV, Parquet, JSON and Excel (`.xlsx`) files.
 
 Tools: `load_dataset`, `describe_dataset`, `plan_charts`, `llm_context_bundle`,
 `analyze_dataset`, `check_chart`, `render_chart`.
@@ -357,7 +360,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 598 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 692 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |

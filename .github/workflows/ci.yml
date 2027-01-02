@@ -17,7 +17,7 @@ jobs:
         pins: [""]
         include:  # the oldest versions pyproject.toml allows; keep the two in step
           - python-version: "3.10"
-            pins: "plotly==5.18.0 pandas==2.0.0 numpy==1.24.0 mcp==1.23.0 streamlit==1.30.0"
+            pins: "plotly==5.18.0 pandas==2.0.0 numpy==1.24.0 mcp==1.23.0 streamlit==1.30.0 pyarrow==16.0.0 openpyxl==3.1.5"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,6 +96,12 @@ jobs:
           df.to_csv(f"{folder}/s.csv", index=False)
           session = Session(folder)
           session.load("s.csv")
+          small = pd.DataFrame({"region": ["N", "S"] * 5, "birth_rate": np.arange(10) / 4})
+          small.to_parquet(f"{folder}/p.parquet")
+          small.to_excel(f"{folder}/x.xlsx", index=False)
+          for file in ("p.parquet", "x.xlsx"):  # the mcp extra must bring both readers
+              plan = session.plan(session.load(file)["name"], "SCHEMA")
+              assert any(c["params"]["measure"] == "birth_rate" for c in plan["charts"]), file
           for params in ({"measure": "email"}, {"measure": "revenue", "period_col": "email",
                                                 "current": "u1@example.com"}):
               try:

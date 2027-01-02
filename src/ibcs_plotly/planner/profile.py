@@ -21,10 +21,24 @@ class SpecError(ValueError):
 
 
 _PII_NAME = re.compile(
-    r"(e-?mail|phone|mobile|ssn|passport|iban|address|first_?name|last_?name|"
-    r"full_?name|^name$|dob|birth|password|token|secret|contact|card|cvv|iban|tax_?id)",
-    re.I,
-)
+    r"(e-?mail|passport|first_?name|last_?name|full_?name|^name$|birth|password|tax_?id)", re.I)
+# Matched against whole words of the name, so "card" is not in "discarded", nor "ssn" in
+# "className". Words written as one still count: "phonenumber", "creditcard", "homeaddress".
+_PII_WORD = re.compile(
+    r"(?!head|ear|micro|mega|smart)[a-z]*phones?(no|nr|num|number)?|[a-z]*address(es|line)?"
+    r"|(credit|debit|bank|payment|id)?cards?(no|nr|num|number|holder)?"
+    r"|(access|api|auth|refresh|session)?tokens?|(client|api)?secrets?"
+    r"|(my)?mobiles?(no|nr|num|number)?|contacts?(no|nr|num|number|person|name|info|details)?"
+    r"|(customer|user|employee)?(ssn|iban|dob)s?(no|number)?|cvv2?|cvc")
+# Numbers about such things are figures, not personal data: birth_rate, card_sales, tokens_used
+_FIGURE_WORDS = frozenset(
+    "rate rates ratio ratios share pct percent percentage sales revenue revenues income profit "
+    "margin cost costs spend spending expense expenses amount amounts fee fees budget actual "
+    "forecast growth balance count counts total totals sum avg average mean median units volume "
+    "qty quantity used usage usd eur gbp sent opened opens delivered clicks transactions payments "
+    "orders purchases visits sessions views downloads users traffic per".split())
+_COUNTED_WORDS = frozenset("emails contacts cards tokens births passports addresses".split())
+_KEY_WORDS = frozenset("id ids no nr num number numbers".split())
 # A person's name. "customer_name" says so itself; a bare "employee" column may hold codes or
 # teams, so there the values must look like names too. Separators are optional: "CustomerName".
 _PERSON = (r"(?:customer|client|employee|patient|student|teacher|user|member|guest|passenger|"
@@ -296,6 +310,20 @@ def _pii_by_value(s: pd.Series) -> bool:
     return bool(len(sample)) and sample.map(lambda v: bool(_PII_VALUE.search(v))).mean() >= 0.2
 
 
+def _pii_by_name(s: pd.Series, name: str) -> bool:
+    """True if the name says the column holds contact details, identifiers or secrets."""
+    words = [w.lower() for w in _WORDS.findall(name)]
+    if not (_PII_NAME.search(name) or any(_PII_WORD.fullmatch(w) for w in words)):
+        return False
+    if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+        return True
+    if words[:1] in (["number"], ["num"], ["no"]):
+        words = ["count", *words[1:]]  # "number_of_contacts", unlike "contact_number"
+    figure = (_FIGURE_WORDS | _COUNTED_WORDS) & set(words) and not _KEY_WORDS & set(words)
+    # a figure by name, but values as long as phone or card numbers: stay on the safe side
+    return not figure or bool(s.dropna().abs().between(1e9, 1e16).mean() >= 0.95)
+
+
 def _names_people(s: pd.Series, name: str) -> bool:
     """True for columns holding people's names, such as customer_name, or employee = "Ann Lee"."""
     if not _is_text(s):
@@ -374,7 +402,7 @@ def profile_dataframe(
         s = df[name]
         n_unique = int(s.nunique(dropna=True))
         role = _role(s, str(name), n, n_unique)
-        pii = bool(str(name) in forced or _PII_NAME.search(str(name))
+        pii = bool(str(name) in forced or _pii_by_name(s, str(name))
                    or _names_people(s, str(name)) or _pii_by_value(s))
 
         cp = ColumnProfile(
