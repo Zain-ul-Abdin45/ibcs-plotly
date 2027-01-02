@@ -14,7 +14,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import pandas as pd
 
@@ -171,7 +171,8 @@ def _secrets(c: Connection) -> list[str]:
     for pattern in (_LIBPQ_PASSWORD, _ODBC_PASSWORD):
         found += [m.strip("'{}") for m in pattern.findall(c.connection_string)]
     if "://" in c.connection_string:
-        found.append(urlsplit(c.connection_string).netloc.rpartition("@")[0].partition(":")[2])
+        password = urlsplit(c.connection_string).netloc.rpartition("@")[0].partition(":")[2]
+        found += [password, unquote(password)]  # drivers may quote it decoded
     return sorted({s for s in found if s}, key=len, reverse=True)
 
 
@@ -222,11 +223,28 @@ def _quoted(c: Connection, conn, table: tuple[str, str]) -> str:
     return ".".join(q + p.replace(q, q * 2) + q if q else p for p in table if p)
 
 
+# Quoted text and comments. A comment ends at \r too, as PostgreSQL has it.
+_SQL_OPAQUE = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\r\n]*|/\*.*?\*/""", re.S)
+
+
 def _one_select(sql: str) -> str:
-    sql = sql.strip().rstrip(";").strip()
-    if not re.match(r"(select|with)\b", sql, re.I) or ";" in sql:
-        raise DatabaseError("write one SELECT (or WITH ... SELECT) without ';'")
-    return sql
+    """The query without a closing ';'. Refuses a second statement: after a COMMIT, PostgreSQL
+    would no longer be read-only. So where a ';' might not be inside quotes, the answer is no."""
+    def blank(m: re.Match) -> str:
+        text = m.group()
+        return " " * len(text) if text[0] in "-/" else "x" * len(text)
+
+    sql = sql.strip()
+    code = _SQL_OPAQUE.sub(blank, sql).rstrip()
+    while code.endswith(";"):
+        code = code[:-1].rstrip()
+    unclear = (  # other ways to quote, or comments inside comments: dialects differ
+        "\\" in sql or "\0" in sql or re.search(r"\$\w*\$", sql)
+        or any("/*" in m[2:] for m in _SQL_OPAQUE.findall(sql) if m.startswith("/*")))
+    if not re.match(r"[\s(]*(select|with)\b", code, re.I) or ";" in code \
+            or (unclear and ";" in sql[:len(code)]):
+        raise DatabaseError("write one SELECT (or WITH ... SELECT), not several statements")
+    return sql[:len(code)]
 
 
 def _frame(names: list[str], rows: list) -> pd.DataFrame:

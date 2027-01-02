@@ -145,12 +145,17 @@ def variance_waterfall(
 
     higher_is_better: False for costs, churn, defects...: increases are drawn red.
     show_total: False for averages, prices and rates, whose variances do not add up: each one is
-        then drawn from zero, without a total. A missing AC or PY reads "n/a".
+        then drawn from zero, without a total.
+
+    Where AC or PY is missing the variance reads "n/a", and the total leaves it out.
     """
     up, down = theme.variance_colors(higher_is_better)
-    variances = [float(a) - float(p) for a, p in zip(ac, py)]
+    variances = [np.nan if a is None or p is None else float(a) - float(p)
+                 for a, p in zip(ac, py)]
     if not show_total:
         return _variance_bars(list(labels), variances, up, down, theme, height)
+    missing = [bool(np.isnan(v)) for v in variances]
+    variances = [0.0 if gone else v for v, gone in zip(variances, missing)]
     x_labels = list(labels) + [total_label]
     y_vals = variances + [sum(variances)]
 
@@ -161,7 +166,8 @@ def variance_waterfall(
         increasing=dict(marker_color=up),
         decreasing=dict(marker_color=down),
         totals=dict(marker_color=theme.ac),
-        text=[_signed(v) for v in variances] + [_signed(sum(variances))],
+        text=["n/a" if gone else _signed(v) for v, gone in zip(variances, missing)]
+        + [_signed(sum(variances))],
         textposition="outside", textfont=dict(size=11),
     ))
     layout = theme.plotly_layout()

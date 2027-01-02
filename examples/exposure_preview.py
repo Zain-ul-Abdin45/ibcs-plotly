@@ -25,7 +25,7 @@ from ibcs_plotly.planner import (
     to_json,
 )
 from ibcs_plotly.planner.exposure import MIN_GROUP
-from ibcs_plotly.streamlit_ext import inject_theme_css, kpi_card
+from ibcs_plotly.streamlit_ext import full_width, inject_theme_css, kpi_card
 
 MAX_UPLOAD_MB = 50
 TIER_HELP = {
@@ -120,20 +120,20 @@ def database_source(box) -> tuple[pd.DataFrame | None, str]:
             conn.password = box.text_input("Password", type="password", key=f"pw_{choice}",
                                            help="Not stored: enter it once per session.")
     left, right = box.columns(2)
-    if left.button("Connect", type="primary", use_container_width=True):
+    if left.button("Connect", type="primary", **full_width(st.button)):
         state.pop("db", None)
         if conn is None:
             raise database.DatabaseError("fill in the connection first")
         with st.spinner("Connecting..."):
             state.db = (conn, database.list_tables(conn))
     if choice == NEW:
-        if right.button("Save", use_container_width=True,
+        if right.button("Save", **full_width(st.button),
                         help="Saves everything except the password."):
             if conn is None:
                 raise database.DatabaseError("fill in the connection first")
             store.save(conn)
             box.success(f"Saved '{conn.name}' without its password.")
-    elif right.button("Delete", use_container_width=True):
+    elif right.button("Delete", **full_width(st.button)):
         store.delete(choice)
         st.rerun()
 
@@ -148,7 +148,7 @@ def database_source(box) -> tuple[pd.DataFrame | None, str]:
         else:
             query = box.text_area("One SELECT", placeholder="SELECT month, SUM(revenue) ...")
         limit = box.number_input("Row limit", 1_000, 5_000_000, database.MAX_ROWS, 100_000)
-        if box.button("Load data", use_container_width=True):
+        if box.button("Load data", **full_width(st.button)):
             with st.spinner("Reading..."):
                 df, complete = database.read(conn, table, query=query or None, max_rows=int(limit))
             source = ".".join(filter(None, table)) if table else "your query"
@@ -227,7 +227,7 @@ with tab_ai:
 
 with tab_cols:
     st.dataframe(pd.DataFrame(profile["columns"])[["name", "role", "dtype", "pii", "ratio"]],
-                 use_container_width=True, hide_index=True)
+                 **full_width(st.dataframe), hide_index=True)
 
 with tab_plan:
     st.markdown(plan.to_markdown())
@@ -247,7 +247,7 @@ with tab_charts:
                 st.error(f"{type(e).__name__}: this chart could not be drawn")
                 continue
             st.caption(spec.rationale)
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
+            st.plotly_chart(fig, **full_width(st.plotly_chart), config={"displayModeBar": False},
                             key=f"chart_{i}_{everything}")
             findings = check_figure(fig)
             st.caption("IBCS check: " + ("no issues" if not findings else
