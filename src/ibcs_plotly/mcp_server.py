@@ -52,7 +52,9 @@ from .planner import (
     render_spec,
 )
 from .planner.exposure import MIN_GROUP
-from .planner.profile import DatasetProfile, coerce_types, profile_dataframe
+from .planner.profile import DatasetProfile, SpecError, coerce_types, profile_dataframe
+from .planner.scenario import SCENARIOS
+from .stats import NotEnoughData
 
 MAX_DATASETS = 20
 DEFAULT_MAX_BYTES = 100 * 1024 * 1024
@@ -243,8 +245,63 @@ class Session:
         return insights(df, min(self.max_tier, Tier.STATS), goal, min_group=self.min_group,
                         profile=meta.profile, coerced=True)
 
+    def _check_params(self, df: pd.DataFrame, profile: DatasetProfile, p: dict) -> None:
+        """Refuse specs whose success or failure would tell the caller about hidden values."""
+        cols = {c.name: c for c in profile.columns}
+        for key in ("measure", "reference_measure", "forecast_measure"):
+            c = p.get(key)
+            if c in cols and not pd.api.types.is_numeric_dtype(df[c]) \
+                    and p.get("agg") not in ("count", "nunique"):
+                raise SpecError(f"{key} {c!r} is not numeric: use agg 'count' or 'nunique'")
+        t = p.get("time_col")
+        if t in cols and not pd.api.types.is_datetime64_any_dtype(df[t]):
+            raise SpecError(f"time_col {t!r} is not a date column")
+
+        named = [(p.get("scenario_col"), p.get(k)) for k in ("scenario", "reference_scenario")
+                 if p.get(k) not in (None, *SCENARIOS)]
+        named += [(p.get("period_col"), p.get(k)) for k in ("current", "previous")
+                  if p.get(k) not in (None, "latest", "previous")]
+        named += [(p.get(k), None) for k in ("category", "panel") if p.get("exclude")]
+        if named and self.max_tier < Tier.STATS:
+            raise SpecError("at the SCHEMA tier a spec cannot name values from the data: use AC, "
+                            "PL, FC or PY for scenarios, 'latest' and 'previous' for periods, and "
+                            "no 'exclude'")
+        for col, value in named:
+            c = cols.get(col)
+            if c is None:
+                continue  # a year taken from a date column, or a column render_spec will miss
+            if c.pii and not self.allow_pii:
+                raise SpecError(f"{col!r} looks like PII: a spec cannot name its values")
+            if value is None or c.role == "period" or self.max_tier == Tier.FULL:
+                continue
+            if int((df[col].astype(str) == str(value)).sum()) < self.min_group:
+                # the same words whether the value is rare or absent
+                raise SpecError(f"{col!r} has no group of at least {self.min_group} rows with "
+                                "that value")
+
+    def _draw(self, name: str, spec: dict):
+        """Render a caller's spec. Only our own messages get out: pandas' can quote cells."""
+        df, meta = self._get(name)
+        spec = self._spec(spec)
+        if not isinstance(spec.params, dict):
+            raise SpecError("params must be an object")
+        try:
+            self._check_params(df, meta.profile, spec.params)
+            return render_spec(df, spec, coerced=True)
+        except (SpecError, NotEnoughData):
+            raise
+        except KeyError as e:
+            key = e.args[0] if e.args else None
+            if key in ("measure", "category", "panel", "time_col", "calc") or \
+                    any(isinstance(v, str) and v == key for v in spec.params.values()):
+                raise
+        except Exception:  # noqa: BLE001 - not logged either: the text may hold cell values
+            pass
+        raise SpecError("this spec cannot be drawn: check that its columns and parameters fit "
+                        "the chart kind") from None
+
     def check(self, name: str, spec: dict) -> list[dict]:
-        fig = render_spec(self._get(name)[0], self._spec(spec), coerced=True)
+        fig = self._draw(name, spec)
         findings = [f.to_dict() for f in check_figure(fig)]
         if self.max_tier < Tier.STATS:
             # messages quote figure values (axis starts, bar counts): rule + severity only
@@ -261,7 +318,7 @@ class Session:
             out = out.with_name(f"{out.stem}-{secrets.token_hex(8)}{out.suffix}")
         if out.exists() and out not in self._written:
             raise FileExistsError("refusing to overwrite a file this session did not create")
-        fig = render_spec(self._get(name)[0], self._spec(spec), coerced=True)
+        fig = self._draw(name, spec)
         self._written.add(out)
         out.write_text(fig.to_html(include_plotlyjs="cdn") if out.suffix == ".html"
                        else fig.to_json())

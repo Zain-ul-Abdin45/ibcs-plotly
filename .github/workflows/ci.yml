@@ -84,6 +84,27 @@ jobs:
           bar = next(c for c in build_plan(staff, "STATS").charts if c.kind == "horizontal_bar")
           ac = next(t for t in render_spec(staff, bar).data if t.name == "AC")
           assert sum(ac.x) == staff[staff.date == staff.date.max()].headcount.sum(), bar
+          many = pd.DataFrame({"year": [2025, 2026] * 40, "item": np.repeat(range(40), 2).astype(str),
+                               "sales": rng.uniform(1, 9, 80)})
+          spec = {"kind": "variance_waterfall", "title": "t", "params": {
+              "measure": "sales", "category": "item", "period_col": "year"}}
+          net = many.groupby("year").sales.sum().diff().iloc[-1]
+          assert abs(render_spec(many, spec).data[0].y[-1] - net) < 1e-6, "total of all categories"
+          import tempfile
+          from ibcs_plotly.mcp_server import Session
+          folder = tempfile.mkdtemp()
+          df.to_csv(f"{folder}/s.csv", index=False)
+          session = Session(folder)
+          session.load("s.csv")
+          for params in ({"measure": "email"}, {"measure": "revenue", "period_col": "email",
+                                                "current": "u1@example.com"}):
+              try:
+                  session.check("s", {"kind": "grouped_column", "title": "t",
+                                      "params": {"category": "region", **params}})
+              except ValueError as e:
+                  assert "@" not in str(e), "errors must not quote cells"
+              else:
+                  raise AssertionError("a hidden value must not be confirmed")
           print("smoke ok:", sorted(kinds))
           PY
       - name: HTTP smoke test (two servers share work, and refuse unknown callers)

@@ -13,7 +13,7 @@ import re
 
 import pandas as pd
 
-from .profile import DatasetProfile, core_date_bounds, unique_labels
+from .profile import DatasetProfile, SpecError, core_date_bounds, unique_labels
 
 SCENARIOS = ("AC", "PL", "FC", "PY")
 MAX_LABELS = 20
@@ -141,7 +141,7 @@ def reference_rows(df: pd.DataFrame, p: dict) -> pd.DataFrame:
         ref = df[df[p["reference_measure"]].notna()]
         ref = ref.assign(**{m: ref[p["reference_measure"]]})
     else:
-        raise ValueError("a spec with 'reference' needs 'scenario_col' or 'reference_measure'")
+        raise SpecError("a spec with 'reference' needs 'scenario_col' or 'reference_measure'")
     t = p.get("time_col")
     if t in ref.columns and m in ref.columns and len(ref):
         # a month of nothing but zeros has no plan yet; comparing with it would be meaningless
@@ -160,7 +160,7 @@ def closing_rows(df: pd.DataFrame, p: dict, by: pd.Series | str | None = None) -
     pc = p.get("period_col") or ""
     t = p.get("time_col") or pc.removesuffix("__ibcs_year")
     if t not in df.columns or not pd.api.types.is_datetime64_any_dtype(df[t]):
-        raise ValueError("agg 'closing' needs a date column: set time_col")
+        raise SpecError("agg 'closing' needs a date column: set time_col")
     m = p["measure"]
     # by position: joined files repeat their row labels
     x = pd.DataFrame({"month": (df[t].dt.year * 12 + df[t].dt.month).to_numpy(), "group": 0})
@@ -211,7 +211,7 @@ def actual_rows(df: pd.DataFrame, p: dict) -> pd.DataFrame:
     if col:
         labels = labels_for(df[col], p.get("scenario", "AC"))
         if not labels:
-            raise ValueError(f"no rows in {col!r} for scenario {p.get('scenario', 'AC')!r}")
+            raise SpecError(f"no rows in {col!r} for scenario {p.get('scenario', 'AC')!r}")
         df = df[df[col].astype(str).isin(labels)]
     if m not in df.columns:
         return df  # counting rows
@@ -247,5 +247,5 @@ def comparison_frames(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, pd.DataF
         ka, kr = _keys(ac, cols), _keys(ref, cols)
         ac, ref = ac[ka.isin(kr)], ref[kr.isin(ka)]
     if ac.empty or ref.empty:
-        raise ValueError(f"no period has both actuals and {p['reference']} values")
+        raise SpecError(f"no period has both actuals and {p['reference']} values")
     return ac, ref

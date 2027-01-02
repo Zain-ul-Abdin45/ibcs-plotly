@@ -15,11 +15,26 @@ import pandas as pd
 
 ROLES = ("measure", "dimension", "time", "period", "id", "boolean", "text", "geo")
 
+
+class SpecError(ValueError):
+    """A chart spec that cannot be drawn. The message is ours: it never quotes the dataset."""
+
+
 _PII_NAME = re.compile(
     r"(e-?mail|phone|mobile|ssn|passport|iban|address|first_?name|last_?name|"
     r"full_?name|^name$|dob|birth|password|token|secret|contact|card|cvv|iban|tax_?id)",
     re.I,
 )
+# A person's name. "customer_name" says so itself; a bare "employee" column may hold codes or
+# teams, so there the values must look like names too. Separators are optional: "CustomerName".
+_PERSON = (r"(?:customer|client|employee|patient|student|teacher|user|member|guest|passenger|"
+           r"driver|owner|manager|doctor|physician|nurse|applicant|candidate|tenant|donor|subscriber|"
+           r"recipient|cardholder|person|sales_?person|sales_?rep)")
+_PERSON_NAME = re.compile(
+    rf"(?:^|[\W_]|(?<=[a-z])(?=(?-i:[A-Z]))){_PERSON}s?[\W_]?names?$|^sur_?name$", re.I)
+_PERSON_COLUMN = re.compile(rf"^{_PERSON}s?$", re.I)
+_NAME_VALUE = re.compile(r"[^\W\d_][^\W\d_.'\u2019-]*\.?(?:['\u2019-][^\W\d_]+)*"
+                         r"(?:,?\s+[^\W\d_][^\W\d_.'\u2019-]*\.?(?:['\u2019-][^\W\d_]+)*){1,3}")
 _PII_VALUE = re.compile(
     r"[\w.+-]+@[\w-]+\.[\w.]+"                      # email, also inside free text
     r"|^\+\d{8,15}$"                                 # international phone
@@ -281,6 +296,19 @@ def _pii_by_value(s: pd.Series) -> bool:
     return bool(len(sample)) and sample.map(lambda v: bool(_PII_VALUE.search(v))).mean() >= 0.2
 
 
+def _names_people(s: pd.Series, name: str) -> bool:
+    """True for columns holding people's names, such as customer_name, or employee = "Ann Lee"."""
+    if not _is_text(s):
+        return False
+    if _PERSON_NAME.search(name):
+        return True
+    if not _PERSON_COLUMN.match(name):
+        return False
+    sample = unique_labels(s).head(200).str.strip().str.slice(0, MAX_SCAN_CHARS)
+    full = sample.map(lambda v: bool(_NAME_VALUE.fullmatch(v)) and (v.istitle() or v.isupper()))
+    return bool(len(sample)) and full.mean() >= 0.5
+
+
 # levels at a point in time: they add up across teams, but not across months
 _LEVELS = frozenset(
     "headcount fte ftes employees staff inventory inventories stock stocks balance balances "
@@ -346,7 +374,8 @@ def profile_dataframe(
         s = df[name]
         n_unique = int(s.nunique(dropna=True))
         role = _role(s, str(name), n, n_unique)
-        pii = bool(str(name) in forced or _PII_NAME.search(str(name)) or _pii_by_value(s))
+        pii = bool(str(name) in forced or _PII_NAME.search(str(name))
+                   or _names_people(s, str(name)) or _pii_by_value(s))
 
         cp = ColumnProfile(
             name=str(name), dtype=str(s.dtype), role=role, n_unique=n_unique,
@@ -395,5 +424,5 @@ def with_time_parts(df: pd.DataFrame, col: str) -> pd.DataFrame:
 __all__ = [
     "ROLES", "ColumnProfile", "DatasetProfile", "coerce_types",
     "profile_dataframe", "with_time_parts", "aggregate_labels", "core_date_bounds",
-    "unique_labels", "level_by_name",
+    "unique_labels", "level_by_name", "SpecError",
 ]

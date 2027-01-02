@@ -17,10 +17,11 @@ from ..charts import (
 from ..compare import compare_periods
 from ..theme import DEFAULT_THEME, REFERENCES, IBCSTheme
 from .plan import ChartSpec
-from .profile import coerce_types, core_date_bounds, with_time_parts
+from .profile import SpecError, coerce_types, core_date_bounds, with_time_parts
 from .scenario import PERIOD_PART, actual_rows, closing_rows, comparison_frames
 
 ALLOWED_AGGS = ("sum", "mean", "median", "min", "max", "count", "nunique", "closing")
+ADDITIVE_AGGS = ("sum", "count", "closing")  # parts add up to the total
 ALLOWED_CALCS = ("trend", "ytd", "rolling")
 MAX_TOP_N = 200
 MAX_WINDOW = 36
@@ -31,35 +32,35 @@ MAX_EXCLUDE = 500
 def _validate(p: dict) -> None:
     """Specs may come from an AI: reject anything outside the supported vocabulary."""
     if p.get("agg", "sum") not in ALLOWED_AGGS:
-        raise ValueError(f"agg must be one of {ALLOWED_AGGS}")
+        raise SpecError(f"agg must be one of {ALLOWED_AGGS}")
     if "calc" in p and p["calc"] not in ALLOWED_CALCS:
-        raise ValueError(f"calc must be one of {ALLOWED_CALCS}")
+        raise SpecError(f"calc must be one of {ALLOWED_CALCS}")
     if not 1 <= int(p.get("top_n", 30)) <= MAX_TOP_N:
-        raise ValueError(f"top_n must be between 1 and {MAX_TOP_N}")
+        raise SpecError(f"top_n must be between 1 and {MAX_TOP_N}")
     if not 1 <= int(p.get("window", 3)) <= MAX_WINDOW:
-        raise ValueError(f"window must be between 1 and {MAX_WINDOW}")
+        raise SpecError(f"window must be between 1 and {MAX_WINDOW}")
     if p.get("horizon") is not None and not 1 <= int(p["horizon"]) <= MAX_HORIZON:
-        raise ValueError(f"horizon must be between 1 and {MAX_HORIZON}")
+        raise SpecError(f"horizon must be between 1 and {MAX_HORIZON}")
     if p.get("grain", "month") not in ("day", "month"):
-        raise ValueError("grain must be 'day' or 'month'")
+        raise SpecError("grain must be 'day' or 'month'")
     if not isinstance(p.get("higher_is_better", True), bool):
-        raise ValueError("higher_is_better must be true or false")
+        raise SpecError("higher_is_better must be true or false")
     if p.get("reference", "PY") not in REFERENCES:
-        raise ValueError(f"reference must be one of {list(REFERENCES)}")
+        raise SpecError(f"reference must be one of {list(REFERENCES)}")
     keys = p.get("match_on", [])
     if not isinstance(keys, list) or len(keys) > 10 or not all(isinstance(k, str) for k in keys):
-        raise ValueError("match_on must be a list of at most 10 column names")
+        raise SpecError("match_on must be a list of at most 10 column names")
     excl = p.get("exclude", [])
     if not isinstance(excl, list) or len(excl) > MAX_EXCLUDE or \
             not all(isinstance(v, str) for v in excl):
-        raise ValueError(f"exclude must be a list of at most {MAX_EXCLUDE} strings")
+        raise SpecError(f"exclude must be a list of at most {MAX_EXCLUDE} strings")
 
 
 def _prepare(df: pd.DataFrame, p: dict, coerced: bool) -> pd.DataFrame:
     """Typed frame holding only the columns the spec uses: a chart needs 2-4 of them."""
     names = [str(c) for c in df.columns]
     if len(set(names)) != len(names):
-        raise ValueError("duplicate column names: rename them before planning")
+        raise SpecError("duplicate column names: rename them before planning")
     need = {p.get(k) for k in ("measure", "category", "panel", "time_col", "period_col",
                                 "scenario_col", "reference_measure", "forecast_measure")}
     need |= set(p.get("match_on", []))
@@ -76,6 +77,8 @@ def _resolve(df: pd.DataFrame, col: str, current, previous):
     vals = sorted(df[col].dropna().unique())
     if current in (None, "latest"):
         current = vals[-1]
+    if current not in vals:
+        raise SpecError("no rows for the requested current period")
     if previous in (None, "previous"):
         previous = vals[vals.index(current) - 1] if vals.index(current) > 0 else None
     return current, previous
@@ -146,7 +149,7 @@ def _bucket_labels(index: pd.Index, grain: str) -> list[str]:
 def _time_series(df: pd.DataFrame, p: dict, theme: IBCSTheme) -> go.Figure:
     m, how, tcol, calc = p["measure"], p.get("agg", "sum"), p["time_col"], p["calc"]
     if calc == "ytd" and how == "closing":
-        raise ValueError("a closing level does not add up over the year: use calc 'trend'")
+        raise SpecError("a closing level does not add up over the year: use calc 'trend'")
     lo, hi = core_date_bounds(df[tcol].dropna())
     core = df[(df[tcol] >= lo) & (df[tcol] <= hi)]
     grain = p.get("grain") or (
@@ -243,7 +246,7 @@ def render_spec(
     df = _without(df, p)
     compares = "reference" in p  # AC against plan, forecast or a PY scenario
     if compares and spec.kind in ("small_multiples", "time_series", "forecast"):
-        raise ValueError(f"{spec.kind} does not support 'reference'")
+        raise SpecError(f"{spec.kind} does not support 'reference'")
     if spec.kind == "outlook":
         from .insights import outlook_data  # insights builds on this module
 
@@ -280,7 +283,9 @@ def render_spec(
     ac = _agg(df_ac, cat, measure, how)
     py = _agg(df_py, cat, measure, how) if len(df_py) else pd.Series(dtype=float)
     idx = _chronological(ac.index.union(py.index) if len(py) else ac.index)
-    ac, py = ac.reindex(idx).fillna(0), py.reindex(idx).fillna(0)
+    ac, py = ac.reindex(idx), py.reindex(idx)
+    if how in ADDITIVE_AGGS or how == "nunique":
+        ac, py = ac.fillna(0), py.fillna(0)  # no rows is a total of 0, but not an average of 0
     has_py = len(df_py) > 0
     ref = p.get("reference", "PY")
 
@@ -291,9 +296,11 @@ def render_spec(
     order = ac.sort_values(ascending=False).index
     if spec.kind == "variance_waterfall":
         if not has_py:
-            raise ValueError("variance_waterfall needs a comparison period with data")
+            raise SpecError("variance_waterfall needs a comparison period with data")
         order = (ac - py).abs().sort_values(ascending=False).index
+    rest = order[p.get("top_n", 30):]
     order = order[: p.get("top_n", 30)]
+    other = float((ac - py).reindex(rest).sum())
     ac, py = ac.reindex(order), py.reindex(order)
 
     if spec.kind == "horizontal_bar":
@@ -301,6 +308,10 @@ def render_spec(
                               list(py.values) if has_py else None, show_py=has_py,
                               reference=ref, theme=theme)
     if spec.kind == "variance_waterfall":
-        return variance_waterfall([str(i) for i in order], ac.values, py.values,
-                                  higher_is_better=hib, theme=theme)
-    raise ValueError(f"unknown chart kind {spec.kind!r}")
+        labels, a, b = [str(i) for i in order], list(ac.values), list(py.values)
+        adds_up = how in ADDITIVE_AGGS
+        if adds_up and len(rest):  # the total must cover the categories that are not drawn
+            labels, a, b = [*labels, f"Other ({len(rest)})"], [*a, other], [*b, 0.0]
+        return variance_waterfall(labels, a, b, higher_is_better=hib, theme=theme,
+                                  show_total=adds_up)
+    raise SpecError(f"unknown chart kind {spec.kind!r}")

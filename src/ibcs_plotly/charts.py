@@ -101,7 +101,8 @@ def horizontal_bar(
     ac = list(ac)
     py = list(py) if py is not None else [0] * len(labels)
 
-    idx = np.argsort(ac)[::-1]
+    # missing values last, not first
+    idx = np.argsort(np.nan_to_num(np.asarray(ac, dtype=float), nan=-np.inf))[::-1]
     labels = [labels[i] for i in idx]
     ac = [ac[i] for i in idx]
     py = [py[i] for i in idx]
@@ -138,13 +139,18 @@ def variance_waterfall(
     theme: IBCSTheme = DEFAULT_THEME,
     height: int = 300,
     total_label: str = "Net Delta",
+    show_total: bool = True,
 ) -> go.Figure:
     """Waterfall of AC-PY variance per category, with a total bar.
 
     higher_is_better: False for costs, churn, defects...: increases are drawn red.
+    show_total: False for averages, prices and rates, whose variances do not add up: each one is
+        then drawn from zero, without a total. A missing AC or PY reads "n/a".
     """
     up, down = theme.variance_colors(higher_is_better)
     variances = [float(a) - float(p) for a, p in zip(ac, py)]
+    if not show_total:
+        return _variance_bars(list(labels), variances, up, down, theme, height)
     x_labels = list(labels) + [total_label]
     y_vals = variances + [sum(variances)]
 
@@ -165,6 +171,33 @@ def variance_waterfall(
     )
     fig.update_layout(**layout)
     return fig
+
+
+def _variance_bars(labels, variances, up, down, theme: IBCSTheme, height: int) -> go.Figure:
+    fig = go.Figure(go.Bar(
+        x=labels, y=variances, name="Delta", width=0.6,
+        marker_color=[down if v < 0 else up for v in variances],
+        text=["" if np.isnan(v) else _signed_short(v) for v in variances],
+        textposition="outside", textfont=dict(size=11), cliponaxis=False,
+    ))
+    for label, v in zip(labels, variances):
+        if np.isnan(v):
+            fig.add_annotation(x=label, y=0, text="n/a", showarrow=False, yshift=7,
+                               font=dict(size=10, color=theme.text_secondary))
+    layout = theme.plotly_layout()
+    layout.update(
+        height=height, showlegend=False,
+        # all categories stay on the axis, also those without a value
+        xaxis=dict(type="category", categoryorder="array", categoryarray=labels),
+        yaxis=dict(gridcolor=theme.border, zeroline=True, zerolinecolor=theme.border),
+    )
+    fig.update_layout(**layout)
+    return fig
+
+
+def _signed_short(v: float) -> str:
+    """Averages and rates can be small: keep three significant digits below 10."""
+    return f"{v:+.3g}" if abs(v) < 10 else _signed(v)
 
 
 def small_multiples(

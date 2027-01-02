@@ -83,6 +83,10 @@ less per call, never more:
 | `SAMPLE` | + a small random row sample |
 | `FULL` | + all rows (capped). PII columns are masked in SAMPLE/FULL by default |
 
+Columns that hold people's names (`customer_name`, or `employee` with values like "Ann Lee") count as PII, as do
+emails, phones and addresses. PII columns are not charted by the planner. Detection is a best effort: add your own
+with `IBCS_MCP_PII_COLUMNS`. Chart requests cannot name PII values, or any value from the data at `SCHEMA`.
+
 ```bash
 pip install "ibcs-plotly[mcp]"
 IBCS_MCP_DATA_DIR=./data IBCS_MCP_MAX_TIER=STATS ibcs-plotly-mcp
@@ -222,6 +226,9 @@ says when it averages. The names are English; to decide yourself, set `agg` in t
 plan.charts[0].params["agg"] = "mean"   # or "sum"
 ```
 
+Differences between averages do not add up either, so their variance chart has no total bar, and a category with
+only one of the two values reads "n/a". For sums, categories beyond the 30 largest changes are shown as "Other".
+
 ### Headcount, stock and balances
 
 100 people for 12 months are 100 people, not 1,200. Columns named like a level (`headcount`, `stock_level`,
@@ -350,7 +357,7 @@ release. CI runs lint, an import check of every module, and an end-to-end smoke 
 
 | Suite | Data | Checks | Covers |
 |---|---|---|---|
-| Unit tests | small crafted frames and the datasets below | 414 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
+| Unit tests | small crafted frames and the datasets below | 598 | roles, averaged or summed, closing levels, cost measures, budget and forecast, statistics, full-year outlook, forecasts replayed against what really happened, tiers, plans, rendering, lint, MCP session, HTML escaping, caching, concurrency, HTTP sign-in, two servers sharing work |
 | Synthetic harness | 62 generated files | 3,263 | edge cases: negatives, nulls, infinities, 500k rows, 200 columns, a dozen date formats, hidden and obvious PII, prompt-injection text, path escapes, bad files |
 | Real-data harness | 29 open datasets (below) | 1,320 | all four exposure tiers; no cell text at SCHEMA; small groups hidden at STATS and not recoverable by subtraction; PII never exposed; chart totals re-computed with plain pandas; plausibility review |
 | MCP end to end | stdio server | 1 script | all seven tools, tier ceiling, path-traversal refusals |
